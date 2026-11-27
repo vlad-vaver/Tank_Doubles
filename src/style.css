@@ -1,0 +1,16 @@
+/* Убираем отступы и прокрутку страницы */
+html, body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+}
+
+/* Растягиваем игровой холст на всё окно */
+#renderCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    outline: none;
+    touch-action: none;
+}
