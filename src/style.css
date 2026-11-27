@@ -14,3 +14,68 @@ html, body {
     outline: none;
     touch-action: none;
 }
+
+/* Маска обзора водителя */
+#driverView {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+/* Смотровая щель */
+#driverSlit {
+    width: 75%;
+    height: 25%;
+    box-shadow: 0 0 0 200vmax #151515;
+    border: 4px solid #303030;
+    border-radius: 6px;
+}
+
+/* Центральный прицел наводчика */
+#gunnerCrosshair {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 24px;
+    height: 24px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+#gunnerCrosshair::before,
+#gunnerCrosshair::after {
+    content: "";
+    position: absolute;
+    background: white;
+    box-shadow: 0 0 2px black;
+}
+
+/* Горизонтальная линия */
+#gunnerCrosshair::before {
+    width: 24px;
+    height: 2px;
+    top: 11px;
+}
+
+/* Вертикальная линия */
+#gunnerCrosshair::after {
+    width: 2px;
+    height: 24px;
+    left: 11px;
+}
+
+/* Индикатор фактического наведения */
+#gunnerAimIndicator {
+    position: fixed;
+    width: 36px;
+    height: 36px;
+    border: 2px solid #80ff80;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    display: none;
+}
