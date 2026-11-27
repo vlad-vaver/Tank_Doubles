@@ -12,6 +12,8 @@ import {
 } from "@babylonjs/core";
 import "./style.css";
 import { createTank } from "./entities/tank";
+import { setupDriverController } from "./controllers/driverController";
+import { setupGunnerController } from "./controllers/gunnerController";
 
 
 // Получаем холст для отображения игры
@@ -40,11 +42,11 @@ camera.attachControl(canvas, true);
 camera.speed = 2;
 camera.angularSensibility = 2000;
 
-// Назначаем клавиши WASD
-camera.keysUp = [87];
-camera.keysDown = [83];
-camera.keysLeft = [65];
-camera.keysRight = [68];
+// Назначаем стрелки для временной камеры
+camera.keysUp = [38];
+camera.keysDown = [40];
+camera.keysLeft = [37];
+camera.keysRight = [39];
 
 // Создаём рассеянное освещение сцены
 const light = new HemisphericLight(
@@ -99,6 +101,12 @@ obstacle.material = obstacleMaterial;
 
 // Создаём тестовый танк
 const tank = createTank(scene);
+
+// Подключаем управление водителем
+setupDriverController(scene, tank);
+
+// Подключаем управление наводчиком
+setupGunnerController(scene, tank);
 
 // Смещаем тестовое препятствие
 obstacle.position.x = 10;
