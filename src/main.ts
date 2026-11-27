@@ -11,6 +11,7 @@ import {
     DirectionalLight
 } from "@babylonjs/core";
 import "./style.css";
+import { createTank } from "./entities/tank";
 
 
 // Получаем холст для отображения игры
@@ -95,6 +96,12 @@ const obstacleMaterial = new StandardMaterial(
 
 obstacleMaterial.diffuseColor = new Color3(0.6, 0.6, 0.6);
 obstacle.material = obstacleMaterial;
+
+// Создаём тестовый танк
+const tank = createTank(scene);
+
+// Смещаем тестовое препятствие
+obstacle.position.x = 10;
 
 // Запускаем цикл отрисовки
 engine.runRenderLoop(() => {
