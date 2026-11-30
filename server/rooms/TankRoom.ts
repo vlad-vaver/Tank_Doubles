@@ -81,7 +81,6 @@ export class TankRoom extends Room<GameState> {
             controls.lastGunnerInput = Date.now();
         });
 
-        // Обновляем все танки
         this.setSimulationInterval((deltaTime) => {
 
             const dt = Math.min(deltaTime / 1000, 0.1);
@@ -101,12 +100,12 @@ export class TankRoom extends Room<GameState> {
                     controls.gunnerInput = null;
                 }
 
-                // Запоминаем положение корпуса до перемещения
+                // Запоминаем положение корпуса
                 const previousX = tank.x;
                 const previousZ = tank.z;
                 const previousRotation = tank.hullRotation;
 
-                // Рассчитываем движение корпуса
+                // Рассчитываем движение
                 updateDriver(tank, controls.driverInput, dt);
 
                 // Проверяем столкновения с другими танками
