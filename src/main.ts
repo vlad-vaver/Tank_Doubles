@@ -7,6 +7,7 @@ import { connectToRoom } from "./network/connection";
 import { TankManager } from "./entities/tankManager";
 import { setupPlayerController } from "./controllers/playerController";
 import { Room } from "colyseus.js";
+import { MAP_SIZE, OBSTACLES } from "../shared/mapConfig";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
@@ -34,7 +35,7 @@ light.intensity = 0.8;
 // Создаём поверхность карты размером 200 × 200 метров
 const ground = MeshBuilder.CreateGround(
     "ground",
-    { width: 200, height: 200 },
+    { width: MAP_SIZE, height: MAP_SIZE },
     scene
 );
 
@@ -78,26 +79,35 @@ const sun = new DirectionalLight(
 
 sun.intensity = 0.7;
 
-// Создаём тестовое препятствие
-const obstacle = MeshBuilder.CreateBox(
-    "obstacle",
-    { width: 5, height: 4, depth: 5 },
-    scene
-);
-
-// Размещаем препятствие на поверхности земли
-obstacle.position = new Vector3(0, 2, 0);
-
-// Задаём материал препятствия
+// Общий материал препятствий
 const obstacleMaterial = new StandardMaterial(
     "obstacleMaterial",
     scene
 );
 
 obstacleMaterial.diffuseColor = new Color3(0.6, 0.6, 0.6);
-obstacle.material = obstacleMaterial;
 
-obstacle.position.x = 10;
+// Создаём препятствия из конфигурации карты
+for (const config of OBSTACLES) {
+
+    const obstacle = MeshBuilder.CreateBox(
+        config.id,
+        {
+            width: config.width,
+            height: config.height,
+            depth: config.depth
+        },
+        scene
+    );
+
+    obstacle.position = new Vector3(
+        config.x,
+        config.height / 2,
+        config.z
+    );
+
+    obstacle.material = obstacleMaterial;
+}
 
 const tankManager = new TankManager(scene);
 let playerRole = "";

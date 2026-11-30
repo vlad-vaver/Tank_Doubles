@@ -5,6 +5,11 @@ import { updateDriver } from "../controllers/driverController";
 import { updateGunner } from "../controllers/gunnerController";
 import { CrewMember, CrewRole } from "../types/CrewMember";
 import { TankControls } from "../types/TankControls";
+import {
+    collidesWithObstacles,
+    collidesWithTank,
+    collidesWithMapBoundary
+} from "../physics/collision";
 
 export class TankRoom extends Room<GameState> {
 
@@ -96,8 +101,39 @@ export class TankRoom extends Room<GameState> {
                     controls.gunnerInput = null;
                 }
 
+                // Запоминаем положение корпуса до перемещения
+                const previousX = tank.x;
+                const previousZ = tank.z;
+                const previousRotation = tank.hullRotation;
+
+                // Рассчитываем движение корпуса
                 updateDriver(tank, controls.driverInput, dt);
 
+                // Проверяем столкновения с другими танками
+                let tankCollision = false;
+
+                this.state.tanks.forEach((otherTank, otherTankId) => {
+
+                    if (otherTankId === tankId) return;
+
+                    if (collidesWithTank(tank, otherTank)) {
+                        tankCollision = true;
+                    }
+                });
+
+                // Отменяем движение при любом столкновении
+                if (
+                    collidesWithObstacles(tank) ||
+                    tankCollision ||
+                    collidesWithMapBoundary(tank)
+                ) {
+                    tank.x = previousX;
+                    tank.z = previousZ;
+                    tank.hullRotation = previousRotation;
+                    tank.speed = 0;
+                }
+
+                // Обновляем положение башни и орудия
                 if (controls.gunnerInput) {
                     updateGunner(tank, controls.gunnerInput, dt);
                 }
