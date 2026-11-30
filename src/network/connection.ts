@@ -8,19 +8,39 @@ export interface TankState {
     turretRotation: number;
     gunElevation: number;
     speed: number;
+    reloadRemaining: number;
+    hp: number;
+}
+
+// Сетевое состояние танка с боевыми параметрами
+export interface NetworkTankState extends TankState {
+    reloadRemaining: number;
+    hp: number;
+}
+
+// Положение снаряда на клиенте
+export interface ShellState {
+    x: number;
+    y: number;
+    z: number;
 }
 
 // Состояние игрового матча
 interface GameState {
-    tanks: Map<string, TankState>;
+    tanks: Map<string, NetworkTankState>;
+    shells: Map<string, ShellState>;
+    battleFinished: boolean;
+    winnerTankId: string;
 }
 
 const client = new Client("ws://127.0.0.1:2567");
 
 export async function connectToRoom(
     onRoleAssigned: (role: string) => void,
-    onTankUpdated: (tank: TankState, tankId: string) => void,
-    onTankAssigned: (tankId: string) => void
+    onTankUpdated: (tank: NetworkTankState, tankId: string) => void,
+    onTankAssigned: (tankId: string) => void,
+    onShellsUpdated: (shells: Map<string, ShellState>) => void,
+    onBattleResult: (winnerTankId: string, battleFinished: boolean) => void
 ): Promise<Room> {
 
     const room = await client.joinOrCreate<GameState>("tank_room");
@@ -45,6 +65,11 @@ export async function connectToRoom(
         state.tanks.forEach((tank, tankId) => {
             onTankUpdated(tank, tankId);
         });
+
+        // Передаём актуальный список снарядов
+        onShellsUpdated(state.shells);
+        // Передаём результат завершённого боя
+        onBattleResult(state.winnerTankId, state.battleFinished);
     });
 
     room.send("requestRole");

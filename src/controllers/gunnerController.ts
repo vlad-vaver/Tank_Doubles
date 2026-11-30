@@ -10,7 +10,8 @@ export function setupGunnerController(
     scene: Scene,
     tank: Tank,
     isEnabled: () => boolean,
-    sendInput: (input: GunnerInput) => void
+    sendInput: (input: GunnerInput) => void,
+    sendShoot: () => void
 ): void {
 
     const minElevation = -10 * Math.PI / 180;
@@ -21,6 +22,14 @@ export function setupGunnerController(
     let sniperTargetRotation = 0;
     let sniperTargetElevation = 0;
     let elapsedTime = 0;
+
+    // Отправляем команду выстрела
+    window.addEventListener("mousedown", event => {
+        if (!isEnabled() || !document.pointerLockElement) return;
+        if (event.button !== 0) return;
+
+        sendShoot();
+    });
 
     // Обработка движения мыши
     window.addEventListener("mousemove", event => {

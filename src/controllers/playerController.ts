@@ -1,5 +1,6 @@
 import { Scene, Vector3, Ray, Matrix } from "@babylonjs/core";
 import { Tank } from "../entities/tank";
+import { RELOAD_TIME } from "../../shared/combatConfig";
 import { setupDriverController } from "./driverController";
 import { setupGunnerController } from "./gunnerController";
 import { createDriverCamera } from "../cameras/driverCamera";
@@ -13,7 +14,8 @@ export function setupPlayerController(
     tank: Tank,
     role: "driver" | "gunner",
     isConnected: () => boolean,
-    send: (type: string, input: object) => void
+    send: (type: string, input: object) => void,
+    getReloadRemaining: () => number | undefined
 ): void {
     const driverCamera = createDriverCamera(scene, tank);
     const gunnerCamera = createGunnerCamera(scene, tank);
@@ -33,7 +35,8 @@ export function setupPlayerController(
 
     setupGunnerController(scene, tank,
         () => isConnected() && role === "gunner",
-        input => send("gunnerInput", input)
+        input => send("gunnerInput", input),
+        () => send("shoot", {})
     );
 
     // Захватываем курсор в режиме наводчика
@@ -55,6 +58,24 @@ export function setupPlayerController(
             isConnected() && (scene.activeCamera === gunnerCamera ||
                 scene.activeCamera === sniperCamera) ? "block" : "none";
         driverView.style.display = isConnected() && role === "driver" ? "flex" : "none";
+    });
+
+    // Показываем серверное состояние перезарядки
+    const reload = document.getElementById("gunnerReload")!;
+    const reloadText = document.getElementById("gunnerReloadText")!;
+    const reloadFill = document.getElementById("gunnerReloadFill")!;
+
+    scene.onBeforeRenderObservable.add(() => {
+        const remaining = getReloadRemaining();
+        reload.hidden = !isConnected() || role !== "gunner" ||
+            remaining === undefined || !Number.isFinite(remaining);
+        if (reload.hidden || remaining === undefined) return;
+
+        const ready = remaining <= 0;
+        const progress = Math.max(0, Math.min(1, 1 - remaining / RELOAD_TIME));
+        reload.classList.toggle("ready", ready);
+        reloadText.textContent = ready ? "ГОТОВ" : `${(Math.ceil(remaining * 10) / 10).toFixed(1)} с`;
+        reloadFill.style.width = `${progress * 100}%`;
     });
 
     // Индикатор фактического направления орудия

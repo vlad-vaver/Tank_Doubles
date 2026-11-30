@@ -4,10 +4,12 @@ import {
 } from "@babylonjs/core";
 import "./style.css";
 import { connectToRoom } from "./network/connection";
+import { ShellManager } from "./entities/shellManager";
 import { TankManager } from "./entities/tankManager";
 import { setupPlayerController } from "./controllers/playerController";
 import { Room } from "colyseus.js";
 import { MAP_SIZE, OBSTACLES } from "../shared/mapConfig";
+import { TANK_MAX_HP } from "../shared/combatConfig";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
@@ -110,10 +112,50 @@ for (const config of OBSTACLES) {
 }
 
 const tankManager = new TankManager(scene);
+const shellManager = new ShellManager(scene);
+// Храним последнее серверное время перезарядки каждого танка
+const reloadByTank = new Map<string, number>();
 let playerRole = "";
 let playerTankId = "";
 let gameRoom: Room | null = null;
 let playerInitialized = false;
+let battleFinished = false;
+// Отправляем запрос на повторный бой
+document.getElementById("restartBattleButton")!
+    .addEventListener("click", () => {
+        if (!gameRoom || !battleFinished) return;
+
+        gameRoom.send("restartBattle", {});
+    });
+const healthIndicator = document.getElementById("tankHealth")!;
+const healthFill = document.getElementById("tankHealthFill")!;
+const healthText = document.getElementById("tankHealthText")!;
+
+// Обновляем индикатор прочности своего танка
+scene.onBeforeRenderObservable.add(() => {
+    const state = tankManager.getTankState(playerTankId);
+
+    if (!gameRoom || !playerInitialized || !state) {
+        healthIndicator.style.display = "none";
+        return;
+    }
+
+    healthIndicator.style.display = "block";
+
+    const ratio = Math.max(0, Math.min(1, state.hp / TANK_MAX_HP));
+
+    healthFill.style.width = `${ratio * 100}%`;
+    healthText.textContent = `${state.hp} / ${TANK_MAX_HP}`;
+
+    // Меняем цвет в зависимости от прочности
+    if (ratio > 0.5) {
+        healthFill.style.background = "#559944";
+    } else if (ratio > 0.25) {
+        healthFill.style.background = "#e9a23b";
+    } else {
+        healthFill.style.background = "#cc3333";
+    }
+});
 
 scene.onBeforeRenderObservable.add(() => {
     tankManager.update(engine.getDeltaTime() / 1000);
@@ -129,8 +171,9 @@ function tryInitializePlayer(): void {
 
     playerInitialized = true;
     setupPlayerController(scene, canvas, tank, playerRole,
-        () => gameRoom !== null,
-        (type, input) => gameRoom?.send(type, input)
+        () => gameRoom !== null && !battleFinished,
+        (type, input) => gameRoom?.send(type, input),
+        () => reloadByTank.get(playerTankId)
     );
     console.log("Player initialized:", playerTankId, playerRole);
 }
@@ -144,17 +187,71 @@ connectToRoom(
         tryInitializePlayer();
     },
     (state, tankId) => {
+        reloadByTank.set(tankId, state.reloadRemaining);
         tankManager.updateState(tankId, state);
         tryInitializePlayer();
     },
     (tankId) => {
         playerTankId = tankId;
         tryInitializePlayer();
+    },
+    (shells) => {
+        // Синхронизируем модели снарядов с сервером
+        const activeIds = new Set<string>();
+        shells.forEach((state, shellId) => {
+            activeIds.add(shellId);
+            shellManager.updateState(shellId, state);
+        });
+        shellManager.removeInactive(activeIds);
+    },
+    (winnerTankId, isBattleFinished) => {
+        // Восстанавливаем управление при повторном бое
+        if (!isBattleFinished) {
+            if (battleFinished) {
+                battleFinished = false;
+                tankManager.snapToState();
+
+                document.getElementById("battleResult")!
+                    .style.display = "none";
+            }
+
+            return;
+        }
+
+        if (battleFinished) return;
+
+        battleFinished = true;
+
+        // Освобождаем курсор
+        document.exitPointerLock();
+
+        const result = document.getElementById("battleResult")!;
+        const title = document.getElementById("battleResultTitle")!;
+        const text = document.getElementById("battleResultText")!;
+
+        // Определяем результат для своего экипажа
+        if (!winnerTankId) {
+            title.textContent = "НИЧЬЯ";
+            title.style.color = "#cccccc";
+            text.textContent = "Оба танка уничтожены";
+        } else if (winnerTankId === playerTankId) {
+            title.textContent = "ПОБЕДА";
+            title.style.color = "#80ff80";
+            text.textContent = "Танк противника уничтожен";
+        } else {
+            title.textContent = "ПОРАЖЕНИЕ";
+            title.style.color = "#ff5555";
+            text.textContent = "Ваш танк уничтожен";
+        }
+
+        result.style.display = "flex";
     }
 ).then(room => {
     gameRoom = room;
     room.onLeave(() => {
         gameRoom = null;
+        reloadByTank.clear();
+        shellManager.removeInactive(new Set<string>());
         playerRole = "";
         playerTankId = "";
         document.exitPointerLock();

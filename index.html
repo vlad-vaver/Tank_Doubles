@@ -20,9 +20,29 @@
     <div id="gunnerCrosshair"></div>
     <!-- Индикатор направления орудия -->
     <div id="gunnerAimIndicator"></div>
+    <!-- Индикатор прочности танка -->
+    <div id="tankHealth">
+        <div id="tankHealthFill"></div>
+        <div id="tankHealthText">1000 / 1000</div>
+    </div>
+
+    <!-- Индикатор перезарядки -->
+    <div id="gunnerReload" hidden>
+        <div id="gunnerReloadText"></div>
+        <div id="gunnerReloadTrack">
+            <div id="gunnerReloadFill"></div>
+        </div>
+    </div>
 
     <!-- Точка входа в игру -->
     <script type="module" src="/src/main.ts"></script>
+
+    <!-- Экран завершения боя -->
+    <div id="battleResult">
+        <div id="battleResultTitle"></div>
+        <div id="battleResultText"></div>
+        <button id="restartBattleButton">Начать заново</button>
+    </div>
 </body>
 
 </html>

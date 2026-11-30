@@ -4,6 +4,10 @@ import { TankState } from "../schemas/TankState";
 import { updateDriver } from "../controllers/driverController";
 import { updateGunner } from "../controllers/gunnerController";
 import { CrewMember, CrewRole } from "../types/CrewMember";
+import { createShell, updateShell } from "../controllers/combatController";
+import { ShellRuntime } from "../types/ShellRuntime";
+import { SHELL_LIFETIME, RELOAD_TIME, SHELL_DAMAGE, TANK_MAX_HP } from "../../shared/combatConfig";
+import { findShellHit } from "../physics/shellCollision";
 import { TankControls } from "../types/TankControls";
 import {
     collidesWithObstacles,
@@ -15,6 +19,9 @@ export class TankRoom extends Room<GameState> {
 
     private crewMembers = new Map<string, CrewMember>();
     private tankControls = new Map<string, TankControls>();
+
+    private shellRuntime = new Map<string, ShellRuntime>();
+    private nextShellId = 0;
 
     onCreate() {
         this.maxClients = 4;
@@ -81,12 +88,54 @@ export class TankRoom extends Room<GameState> {
             controls.lastGunnerInput = Date.now();
         });
 
+        // Принимаем команду выстрела только от наводчика
+        this.onMessage("shoot", (client) => {
+            if (this.state.battleFinished) return;
+            const member = this.crewMembers.get(client.sessionId);
+            if (!member || member.role !== "gunner") return;
+
+            const tank = this.state.tanks.get(member.tankId);
+            if (!tank || tank.hp <= 0) return;
+
+            // Запрещаем выстрел во время перезарядки
+            if (tank.reloadRemaining > 0) return;
+
+            // Запускаем перезарядку
+            tank.reloadRemaining = RELOAD_TIME;
+
+            const shellId = String(++this.nextShellId);
+            this.state.shells.set(shellId, createShell(tank, member.tankId));
+            this.shellRuntime.set(shellId, { lifetime: SHELL_LIFETIME });
+        });
+
+        // Принимаем запрос на повторный бой
+        this.onMessage("restartBattle", (client) => {
+            if (!this.crewMembers.has(client.sessionId)) return;
+            if (!this.state.battleFinished) return;
+
+            this.restartBattle();
+        });
+
+        // Обновляем все танки
         this.setSimulationInterval((deltaTime) => {
+
+            if (this.state.battleFinished) return;
 
             const dt = Math.min(deltaTime / 1000, 0.1);
             const now = Date.now();
 
             this.state.tanks.forEach((tank, tankId) => {
+                // Отключаем управление уничтоженным танком
+                if (tank.hp <= 0) {
+                    tank.speed = 0;
+                    return;
+                }
+
+                // Обновляем оставшееся время перезарядки
+                tank.reloadRemaining = Math.max(
+                    0,
+                    tank.reloadRemaining - dt
+                );
 
                 const controls = this.tankControls.get(tankId);
                 if (!controls) return;
@@ -100,12 +149,12 @@ export class TankRoom extends Room<GameState> {
                     controls.gunnerInput = null;
                 }
 
-                // Запоминаем положение корпуса
+                // Запоминаем положение корпуса до перемещения
                 const previousX = tank.x;
                 const previousZ = tank.z;
                 const previousRotation = tank.hullRotation;
 
-                // Рассчитываем движение
+                // Рассчитываем движение корпуса
                 updateDriver(tank, controls.driverInput, dt);
 
                 // Проверяем столкновения с другими танками
@@ -138,9 +187,113 @@ export class TankRoom extends Room<GameState> {
                 }
             });
 
+            this.updateShells(dt);
+            this.checkBattleResult();
+
         }, 1000 / 30);
 
         console.log(`Room created: ${this.roomId}`);
+    }
+
+    // Перезапускаем бой с сохранением экипажей
+    private restartBattle(): void {
+        this.state.shells.clear();
+        this.shellRuntime.clear();
+
+        this.state.tanks.forEach((tank, tankId) => {
+            // Восстанавливаем стартовое положение
+            tank.x = tankId === "tank_1" ? -20 : 20;
+            tank.z = 0;
+            tank.hullRotation = tankId === "tank_1"
+                ? Math.PI / 2
+                : -Math.PI / 2;
+
+            // Восстанавливаем состояние танка
+            tank.turretRotation = 0;
+            tank.gunElevation = 0;
+            tank.speed = 0;
+            tank.hp = TANK_MAX_HP;
+            tank.reloadRemaining = 0;
+
+            // Сбрасываем команды управления
+            const controls = this.tankControls.get(tankId);
+
+            if (controls) {
+                this.resetDriverInput(controls);
+                controls.gunnerInput = null;
+                controls.lastDriverInput = 0;
+                controls.lastGunnerInput = 0;
+            }
+        });
+
+        this.state.winnerTankId = "";
+        this.state.battleFinished = false;
+
+        console.log("Battle restarted");
+    }
+
+    // Проверяем условие завершения боя
+    private checkBattleResult(): void {
+        const aliveTanks: string[] = [];
+
+        this.state.tanks.forEach((tank, tankId) => {
+            if (tank.hp > 0) {
+                aliveTanks.push(tankId);
+            }
+        });
+
+        if (aliveTanks.length > 1) return;
+
+        this.state.battleFinished = true;
+        this.state.winnerTankId = aliveTanks[0] ?? "";
+
+        // Останавливаем танки
+        this.state.tanks.forEach(tank => {
+            tank.speed = 0;
+        });
+
+        // Удаляем оставшиеся снаряды
+        this.state.shells.clear();
+        this.shellRuntime.clear();
+
+        console.log(`Battle finished. Winner: ${this.state.winnerTankId || "Draw"}`);
+    }
+
+    // Обновляем снаряды и проверяем попадания
+    private updateShells(dt: number): void {
+        for (const [shellId, runtime] of this.shellRuntime) {
+            const shell = this.state.shells.get(shellId);
+            if (!shell || runtime.lifetime <= 0) {
+                this.state.shells.delete(shellId);
+                this.shellRuntime.delete(shellId);
+                continue;
+            }
+
+            const step = Math.min(dt, runtime.lifetime);
+            const start = { x: shell.x, y: shell.y, z: shell.z };
+            updateShell(shell, step);
+            runtime.lifetime -= step;
+
+            const hit = findShellHit(start, shell, shell.ownerTankId, this.state.tanks);
+            if (hit) {
+                if (hit.kind === "tank") {
+                    const target = this.state.tanks.get(hit.tankId);
+
+                    if (target) {
+                        // Наносим урон танку
+                        target.hp = Math.max(0, target.hp - SHELL_DAMAGE);
+
+                        console.log(`${hit.tankId} received ${SHELL_DAMAGE} damage. HP: ${target.hp}`);
+                    }
+                } else {
+                    console.log(`Shell ${shellId} hit: ${hit.kind}`);
+                }
+            }
+            if (hit || runtime.lifetime <= 0) {
+                this.state.shells.delete(shellId);
+                this.shellRuntime.delete(shellId);
+            }
+        }
     }
 
     // Создаём танк и его состояние управления

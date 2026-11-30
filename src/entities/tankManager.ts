@@ -1,6 +1,7 @@
 import { Scene } from "@babylonjs/core";
 import { Tank, createTank } from "./tank";
 import { TankState } from "../network/connection";
+import { Color3, StandardMaterial } from "@babylonjs/core";
 
 interface ManagedTank {
     model: Tank;
@@ -39,7 +40,9 @@ export class TankManager {
                     hullRotation: state.hullRotation,
                     turretRotation: state.turretRotation,
                     gunElevation: state.gunElevation,
-                    speed: state.speed
+                    speed: state.speed,
+                    reloadRemaining: state.reloadRemaining,
+                    hp: state.hp
                 }
             };
 
@@ -53,13 +56,47 @@ export class TankManager {
             hullRotation: state.hullRotation,
             turretRotation: state.turretRotation,
             gunElevation: state.gunElevation,
-            speed: state.speed
+            speed: state.speed,
+            reloadRemaining: state.reloadRemaining,
+            hp: state.hp
         };
+        // Обновляем цвет танка в зависимости от его состояния
+        for (const mesh of tank.model.root.getChildMeshes()) {
+            if (mesh.material instanceof StandardMaterial) {
+                const isTrack = mesh.name === "leftTrack"
+                    || mesh.name === "rightTrack";
+
+                if (state.hp <= 0 || isTrack) {
+                    mesh.material.diffuseColor.set(0.15, 0.15, 0.15);
+                } else {
+                    mesh.material.diffuseColor.set(0.3, 0.4, 0.2);
+                }
+            }
+        }
+    }
+
+    // Возвращаем актуальное состояние танка
+    getTankState(tankId: string): TankState | undefined {
+        return this.tanks.get(tankId)?.targetState;
     }
 
     // Получаем модель по идентификатору
     getTank(tankId: string): Tank | undefined {
         return this.tanks.get(tankId)?.model;
+    }
+
+    // Мгновенно устанавливаем серверные позиции танков
+    snapToState(): void {
+        for (const tank of this.tanks.values()) {
+            const model = tank.model;
+            const state = tank.targetState;
+
+            model.root.position.x = state.x;
+            model.root.position.z = state.z;
+            model.root.rotation.y = state.hullRotation;
+            model.turretPivot.rotation.y = state.turretRotation;
+            model.gunPivot.rotation.x = -state.gunElevation;
+        }
     }
 
     // Сглаживаем движение всех танков
