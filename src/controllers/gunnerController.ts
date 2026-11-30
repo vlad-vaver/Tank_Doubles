@@ -150,11 +150,32 @@ export function setupGunnerController(
             !mesh.isDescendantOf(tank.root)
         );
 
-        const aimPoint = hit?.pickedPoint ??
+        let aimPoint = hit?.pickedPoint ??
             ray.origin.add(viewDirection.scale(1000));
 
         tank.gunPivot.computeWorldMatrix(true);
 
+        // Проверяем, находится ли точка прицеливания
+        // впереди основания башни по направлению взгляда
+        const offset = aimPoint.subtract(
+            tank.turretPivot.getAbsolutePosition()
+        );
+
+        const forward = new Vector3(
+            viewDirection.x,
+            0,
+            viewDirection.z
+        ).normalize();
+
+        const horizontalOffset = new Vector3(
+            offset.x,
+            0,
+            offset.z
+        );
+
+        if (Vector3.Dot(horizontalOffset, forward) <= 0) {
+            aimPoint = camera.target.add(viewDirection.scale(1000));
+        }
         const direction = aimPoint
             .subtract(tank.gunPivot.getAbsolutePosition())
             .normalize();

@@ -3,13 +3,14 @@ import {
     HemisphericLight, StandardMaterial, Color3, DirectionalLight
 } from "@babylonjs/core";
 import "./style.css";
-import { connectToRoom } from "./network/connection";
+import { connectToRoom, SpottedTank } from "./network/connection";
 import { ShellManager } from "./entities/shellManager";
 import { TankManager } from "./entities/tankManager";
 import { setupPlayerController } from "./controllers/playerController";
 import { Room } from "colyseus.js";
 import { MAP_SIZE, OBSTACLES } from "../shared/mapConfig";
 import { TANK_MAX_HP } from "../shared/combatConfig";
+import { drawMinimap } from "./ui/minimap";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
@@ -120,6 +121,9 @@ let playerTankId = "";
 let gameRoom: Room | null = null;
 let playerInitialized = false;
 let battleFinished = false;
+let spottedTanks: SpottedTank[] = [];
+const minimap = document.getElementById("minimap") as HTMLCanvasElement;
+
 // Отправляем запрос на повторный бой
 document.getElementById("restartBattleButton")!
     .addEventListener("click", () => {
@@ -159,6 +163,26 @@ scene.onBeforeRenderObservable.add(() => {
 
 scene.onBeforeRenderObservable.add(() => {
     tankManager.update(engine.getDeltaTime() / 1000);
+});
+
+// Обновляем мини-карту механика-водителя
+scene.onBeforeRenderObservable.add(() => {
+    const state = tankManager.getTankState(playerTankId);
+
+    if (
+        !gameRoom ||
+        !playerInitialized ||
+        playerRole !== "driver" ||
+        battleFinished ||
+        !state
+    ) {
+        minimap.style.display = "none";
+        return;
+    }
+
+    minimap.style.display = "block";
+
+    drawMinimap(minimap, state, spottedTanks);
 });
 
 // Ждём роль, идентификатор, модель и подключение
@@ -245,12 +269,16 @@ connectToRoom(
         }
 
         result.style.display = "flex";
+    },
+    (tanks) => {
+        spottedTanks = tanks;
     }
 ).then(room => {
     gameRoom = room;
     room.onLeave(() => {
         gameRoom = null;
         reloadByTank.clear();
+        spottedTanks = [];
         shellManager.removeInactive(new Set<string>());
         playerRole = "";
         playerTankId = "";

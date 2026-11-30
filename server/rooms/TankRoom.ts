@@ -14,6 +14,10 @@ import {
     collidesWithTank,
     collidesWithMapBoundary
 } from "../physics/collision";
+import { TANK_SPAWNS } from "../../shared/mapConfig";
+import { canSpot } from "../controllers/spottingController";
+import { SpottedTank } from "../types/SpottedTank";
+import { SPOTTING_DURATION } from "../../shared/spottingConfig";
 
 export class TankRoom extends Room<GameState> {
 
@@ -21,15 +25,18 @@ export class TankRoom extends Room<GameState> {
     private tankControls = new Map<string, TankControls>();
 
     private shellRuntime = new Map<string, ShellRuntime>();
+    private spottedTanks = new Map<string, Map<string, SpottedTank>>();
     private nextShellId = 0;
+
 
     onCreate() {
         this.maxClients = 4;
         this.setState(new GameState());
 
         // Создаём два танка
-        this.createTank("tank_1", -20, 0, Math.PI / 2);
-        this.createTank("tank_2", 20, 0, -Math.PI / 2);
+        for (const spawn of TANK_SPAWNS) {
+            this.createTank(spawn.id, spawn.x, spawn.z, spawn.rotation);
+        }
 
         // Отправляем игроку его роль и танк
         this.onMessage("requestRole", (client) => {
@@ -188,6 +195,8 @@ export class TankRoom extends Room<GameState> {
             });
 
             this.updateShells(dt);
+            this.updateSpotting();
+            this.sendSpottedTanks();
             this.checkBattleResult();
 
         }, 1000 / 30);
@@ -195,18 +204,77 @@ export class TankRoom extends Room<GameState> {
         console.log(`Room created: ${this.roomId}`);
     }
 
+    // Обновляем информацию об обнаруженных противниках
+    private updateSpotting(): void {
+        const now = Date.now();
+
+        this.state.tanks.forEach((observer, observerId) => {
+            let spotted = this.spottedTanks.get(observerId);
+
+            if (!spotted) {
+                spotted = new Map<string, SpottedTank>();
+                this.spottedTanks.set(observerId, spotted);
+            }
+
+            const visibleTanks = spotted;
+
+            this.state.tanks.forEach((target, targetId) => {
+                if (observerId === targetId) return;
+
+                if (canSpot(observer, target)) {
+                    visibleTanks.set(targetId, {
+                        x: target.x,
+                        z: target.z,
+                        lastSeen: now
+                    });
+                }
+            });
+
+            // Удаляем устаревшие отметки
+            for (const [targetId, target] of visibleTanks) {
+                if (now - target.lastSeen >= SPOTTING_DURATION * 1000) {
+                    visibleTanks.delete(targetId);
+                }
+            }
+        });
+    }
+
+    // Передаём обнаруженные позиции только водителям
+    private sendSpottedTanks(): void {
+        for (const client of this.clients) {
+            const member = this.crewMembers.get(client.sessionId);
+
+            if (!member || member.role !== "driver") continue;
+
+            const spotted = this.spottedTanks.get(member.tankId);
+
+            const enemies = spotted
+                ? Array.from(spotted.entries()).map(([tankId, target]) => ({
+                    tankId,
+                    x: target.x,
+                    z: target.z
+                }))
+                : [];
+
+            client.send("spottedTanks", enemies);
+        }
+    }
+
     // Перезапускаем бой с сохранением экипажей
     private restartBattle(): void {
+        this.spottedTanks.clear();
+        this.sendSpottedTanks();
         this.state.shells.clear();
         this.shellRuntime.clear();
 
         this.state.tanks.forEach((tank, tankId) => {
             // Восстанавливаем стартовое положение
-            tank.x = tankId === "tank_1" ? -20 : 20;
-            tank.z = 0;
-            tank.hullRotation = tankId === "tank_1"
-                ? Math.PI / 2
-                : -Math.PI / 2;
+            const spawn = TANK_SPAWNS.find(spawn => spawn.id === tankId);
+            if (!spawn) return;
+
+            tank.x = spawn.x;
+            tank.z = spawn.z;
+            tank.hullRotation = spawn.rotation;
 
             // Восстанавливаем состояние танка
             tank.turretRotation = 0;
