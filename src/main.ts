@@ -1,59 +1,26 @@
 import {
-    Engine,
-    Scene,
-    Color4,
-    FreeCamera,
-    Vector3,
-    MeshBuilder,
-    HemisphericLight,
-    StandardMaterial,
-    Color3,
-    DirectionalLight,
-    Ray,
-    Matrix
+    Engine, Scene, Color4, FreeCamera, Vector3, MeshBuilder,
+    HemisphericLight, StandardMaterial, Color3, DirectionalLight
 } from "@babylonjs/core";
 import "./style.css";
-import { createTank } from "./entities/tank";
-import { setupDriverController } from "./controllers/driverController";
-import { setupGunnerController } from "./controllers/gunnerController";
-import { createDriverCamera } from "./cameras/driverCamera";
-import { createGunnerCamera } from "./cameras/gunnerCamera";
-import { createSniperCamera } from "./cameras/sniperCamera";
 import { connectToRoom } from "./network/connection";
+import { TankManager } from "./entities/tankManager";
+import { setupPlayerController } from "./controllers/playerController";
 import { Room } from "colyseus.js";
 
-
-// Получаем холст для отображения игры
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
-
-// Создаём игровой движок и сцену
 const engine = new Engine(canvas, true);
 const scene = new Scene(engine);
-
-// Задаём цвет фона сцены
 scene.clearColor = new Color4(0.65, 0.75, 0.85, 1);
 
-// Создаём временную камеру для проверки сцены
-const camera = new FreeCamera(
-    "camera",
-    new Vector3(0, 10, -15),
-    scene
-);
-
+// Камера до получения своего танка
+const camera = new FreeCamera("waitingCamera", new Vector3(0, 30, -40), scene);
 camera.setTarget(Vector3.Zero());
+scene.activeCamera = camera;
 
-// Подключаем управление временной камерой
-camera.attachControl(canvas, true);
-
-// Настраиваем скорость перемещения и чувствительность
-camera.speed = 2;
-camera.angularSensibility = 2000;
-
-// Назначаем стрелки для временной камеры
-camera.keysUp = [38];
-camera.keysDown = [40];
-camera.keysLeft = [37];
-camera.keysRight = [39];
+for (const id of ["driverView", "gunnerCrosshair", "gunnerAimIndicator"]) {
+    document.getElementById(id)!.style.display = "none";
+}
 
 // Создаём рассеянное освещение сцены
 const light = new HemisphericLight(
@@ -130,262 +97,57 @@ const obstacleMaterial = new StandardMaterial(
 obstacleMaterial.diffuseColor = new Color3(0.6, 0.6, 0.6);
 obstacle.material = obstacleMaterial;
 
-// Роль локального игрока
-let playerRole = "";
-let gameRoom: Room | null = null;
-
-// Создаём тестовый танк
-const tank = createTank(scene);
-// Целевое состояние танка, полученное от сервера
-const targetTankState = {
-    x: 0,
-    z: 0,
-    hullRotation: 0,
-    turretRotation: 0,
-    gunElevation: 0
-};
-
-// Сглаживание углов с учётом кратчайшего направления
-function lerpAngle(
-    current: number,
-    target: number,
-    factor: number
-): number {
-    const difference = target - current;
-
-    return current + Math.atan2(
-        Math.sin(difference),
-        Math.cos(difference)
-    ) * factor;
-}
-
-// Плавное обновление модели танка
-scene.onBeforeRenderObservable.add(() => {
-
-    const dt = engine.getDeltaTime() / 1000;
-    const factor = 1 - Math.exp(-20 * dt);
-
-    tank.root.position.x +=
-        (targetTankState.x - tank.root.position.x) * factor;
-
-    tank.root.position.z +=
-        (targetTankState.z - tank.root.position.z) * factor;
-
-    tank.root.rotation.y = lerpAngle(
-        tank.root.rotation.y,
-        targetTankState.hullRotation,
-        factor
-    );
-
-    tank.turretPivot.rotation.y = lerpAngle(
-        tank.turretPivot.rotation.y,
-        targetTankState.turretRotation,
-        factor
-    );
-
-    tank.gunPivot.rotation.x = lerpAngle(
-        tank.gunPivot.rotation.x,
-        -targetTankState.gunElevation,
-        factor
-    );
-});
-
-// Подключаем управление водителем
-setupDriverController(
-    scene,
-    () => playerRole === "driver",
-    (input) => {
-        gameRoom?.send("driverInput", input);
-    }
-);
-
-// Подключаем управление наводчиком
-setupGunnerController(
-    scene,
-    tank,
-    () => playerRole === "gunner",
-    (input) => {
-        gameRoom?.send("gunnerInput", input);
-    }
-);
-
-// Создаём и активируем камеру водителя
-const driverCamera = createDriverCamera(scene, tank);
-
-camera.detachControl();
-scene.activeCamera = driverCamera;
-
-// Активируем камеру наводчика для проверки
-const gunnerCamera = createGunnerCamera(scene, tank);
-scene.activeCamera = gunnerCamera;
-
-// Создаём камеру снайперского режима
-const sniperCamera = createSniperCamera(scene, tank);
-
-// Скрываем смотровую щель водителя
-document.getElementById("driverView")!.style.display = "none";
-
-// Переключаем камеры для локального тестирования
-const driverView = document.getElementById("driverView")!;
-;
-
-// Смещаем тестовое препятствие
 obstacle.position.x = 10;
 
-// Захватываем курсор в режиме наводчика
-canvas.addEventListener("click", () => {
-    if (
-        scene.activeCamera === gunnerCamera ||
-        scene.activeCamera === sniperCamera
-    ) {
-        canvas.requestPointerLock();
-    }
-});
-
-// Освобождаем курсор при смене камеры
-window.addEventListener("keydown", (event) => {
-    if (event.code === "Digit1" || event.code === "Digit3") {
-        document.exitPointerLock();
-    }
-});
-
-// Показываем прицел только наводчику
-const gunnerCrosshair = document.getElementById("gunnerCrosshair")!;
+const tankManager = new TankManager(scene);
+let playerRole = "";
+let playerTankId = "";
+let gameRoom: Room | null = null;
+let playerInitialized = false;
 
 scene.onBeforeRenderObservable.add(() => {
-    gunnerCrosshair.style.display =
-        scene.activeCamera === gunnerCamera ||
-            scene.activeCamera === sniperCamera ? "block" : "none";
+    tankManager.update(engine.getDeltaTime() / 1000);
 });
 
-// Индикатор фактического направления орудия
-const aimIndicator = document.getElementById("gunnerAimIndicator")!;
+// Ждём роль, идентификатор, модель и подключение
+function tryInitializePlayer(): void {
+    if (playerInitialized || !gameRoom || !playerTankId) return;
+    if (playerRole !== "driver" && playerRole !== "gunner") return;
 
-scene.onAfterRenderObservable.add(() => {
-    if (scene.activeCamera !== gunnerCamera) {
-        aimIndicator.style.display = "none";
-        return;
-    }
+    const tank = tankManager.getTank(playerTankId);
+    if (!tank) return;
 
-    // Определяем направление ствола
-    tank.gunPivot.computeWorldMatrix(true);
-
-    const origin = tank.gunPivot.getAbsolutePosition();
-    const direction = tank.gunPivot.getDirection(Vector3.Forward());
-
-    // Определяем точку возможного попадания
-    const ray = new Ray(origin, direction, 1000);
-
-    const hit = scene.pickWithRay(ray, (mesh) => {
-        return mesh.isPickable &&
-            mesh.isEnabled() &&
-            !mesh.isDescendantOf(tank.root);
-    });
-
-    const point = hit?.pickedPoint ??
-        origin.add(direction.scale(1000));
-
-    // Переводим мировые координаты в экранные
-    const screenPosition = Vector3.Project(
-        point,
-        Matrix.Identity(),
-        scene.getTransformMatrix(),
-        gunnerCamera.viewport.toGlobal(
-            canvas.clientWidth,
-            canvas.clientHeight
-        )
+    playerInitialized = true;
+    setupPlayerController(scene, canvas, tank, playerRole,
+        () => gameRoom !== null,
+        (type, input) => gameRoom?.send(type, input)
     );
+    console.log("Player initialized:", playerTankId, playerRole);
+}
 
-    // Скрываем индикатор за пределами обзора
-    if (
-        screenPosition.z < 0 ||
-        screenPosition.z > 1 ||
-        screenPosition.x < 0 ||
-        screenPosition.x > canvas.clientWidth ||
-        screenPosition.y < 0 ||
-        screenPosition.y > canvas.clientHeight
-    ) {
-        aimIndicator.style.display = "none";
-        return;
-    }
-
-    aimIndicator.style.display = "block";
-    aimIndicator.style.left = `${screenPosition.x}px`;
-    aimIndicator.style.top = `${screenPosition.y}px`;
-});
-
-// Отключаем контекстное меню браузера
-canvas.addEventListener("contextmenu", (event) => {
-    event.preventDefault();
-});
-
-// Переключаем снайперский режим по ПКМ
-canvas.addEventListener("mousedown", (event) => {
-    if (event.button !== 2) {
-        return;
-    }
-
-    if (scene.activeCamera === gunnerCamera) {
-        scene.activeCamera = sniperCamera;
-    } else if (scene.activeCamera === sniperCamera) {
-
-        // Сохраняем горизонтальное направление наведения
-        const worldRotation =
-            tank.root.rotation.y + tank.turretPivot.rotation.y;
-
-        gunnerCamera.alpha = -Math.PI / 2 - worldRotation;
-
-        // Возвращаем камеру наводчика
-        scene.activeCamera = gunnerCamera;
-    }
-});
-
-// Скрываем модель своего танка в снайперском режиме
-scene.onBeforeRenderObservable.add(() => {
-    const isSniperMode = scene.activeCamera === sniperCamera;
-
-    for (const mesh of tank.root.getChildMeshes()) {
-        mesh.isVisible = !isSniperMode;
-    }
-});
-
-// Запускаем цикл отрисовки
-engine.runRenderLoop(() => {
-    scene.render();
-});
-
-// Адаптируем размер холста при изменении окна
-window.addEventListener("resize", () => {
-    engine.resize();
-});
+engine.runRenderLoop(() => scene.render());
+window.addEventListener("resize", () => engine.resize());
 
 connectToRoom(
     (role) => {
         playerRole = role;
-
-        if (role === "driver") {
-            scene.activeCamera = driverCamera;
-            driverView.style.display = "flex";
-        }
-
-        if (role === "gunner") {
-            scene.activeCamera = gunnerCamera;
-            driverView.style.display = "none";
-        }
+        tryInitializePlayer();
     },
-    (state) => {
-        // Сохраняем актуальное серверное состояние
-        targetTankState.x = state.x;
-        targetTankState.z = state.z;
-        targetTankState.hullRotation = state.hullRotation;
-        targetTankState.turretRotation = state.turretRotation;
-        targetTankState.gunElevation = state.gunElevation;
+    (state, tankId) => {
+        tankManager.updateState(tankId, state);
+        tryInitializePlayer();
+    },
+    (tankId) => {
+        playerTankId = tankId;
+        tryInitializePlayer();
     }
 ).then(room => {
     gameRoom = room;
-
     room.onLeave(() => {
         gameRoom = null;
         playerRole = "";
+        playerTankId = "";
+        document.exitPointerLock();
     });
+    tryInitializePlayer();
 }).catch(error => console.error("Connection failed:", error));

@@ -1,14 +1,13 @@
 import { Client, Room } from "colyseus.js";
 
 // Состояние танка на клиенте
-interface TankState {
+export interface TankState {
     x: number;
     z: number;
     hullRotation: number;
     turretRotation: number;
     gunElevation: number;
     speed: number;
-    toJSON(): object;
 }
 
 // Состояние игрового матча
@@ -20,7 +19,8 @@ const client = new Client("ws://127.0.0.1:2567");
 
 export async function connectToRoom(
     onRoleAssigned: (role: string) => void,
-    onTankUpdated: (tank: TankState) => void
+    onTankUpdated: (tank: TankState, tankId: string) => void,
+    onTankAssigned: (tankId: string) => void
 ): Promise<Room> {
 
     const room = await client.joinOrCreate<GameState>("tank_room");
@@ -28,20 +28,24 @@ export async function connectToRoom(
     console.log("Connected to room:", room.id);
     console.log("Session ID:", room.sessionId);
 
-    // Получаем назначенную сервером роль
+    // Получаем назначенную роль
     room.onMessage("role", (role: string) => {
         console.log("Assigned role:", role);
         onRoleAssigned(role);
     });
 
-// Передаём состояние танка в игровую сцену
-room.onStateChange((state) => {
-    const tank = state.tanks.get("tank_1");
+    // Получаем идентификатор своего танка
+    room.onMessage("tankId", (tankId: string) => {
+        console.log("Assigned tank:", tankId);
+        onTankAssigned(tankId);
+    });
 
-    if (tank) {
-        onTankUpdated(tank);
-    }
-});
+    // Получаем состояние всех танков
+    room.onStateChange((state) => {
+        state.tanks.forEach((tank, tankId) => {
+            onTankUpdated(tank, tankId);
+        });
+    });
 
     room.send("requestRole");
 

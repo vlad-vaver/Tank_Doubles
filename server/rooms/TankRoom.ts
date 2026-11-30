@@ -1,71 +1,61 @@
 import { Room, Client } from "colyseus";
 import { GameState } from "../schemas/GameState";
 import { TankState } from "../schemas/TankState";
-import { DriverInput, updateDriver } from "../controllers/driverController";
-import { GunnerInput, updateGunner } from "../controllers/gunnerController";
+import { updateDriver } from "../controllers/driverController";
+import { updateGunner } from "../controllers/gunnerController";
+import { CrewMember, CrewRole } from "../types/CrewMember";
+import { TankControls } from "../types/TankControls";
 
 export class TankRoom extends Room<GameState> {
 
-    private roles = new Map<string, string>();
-
-    private driverInput: DriverInput = {
-        forward: false,
-        backward: false,
-        left: false,
-        right: false
-    };
-
-    private lastDriverInput = 0;
-    private gunnerInput: GunnerInput | null = null;
-    private lastGunnerInput = 0;
+    private crewMembers = new Map<string, CrewMember>();
+    private tankControls = new Map<string, TankControls>();
 
     onCreate() {
-        this.maxClients = 2;
-
-        // Создаём состояние матча и танк
+        this.maxClients = 4;
         this.setState(new GameState());
 
-        const tank = new TankState();
-        this.state.tanks.set("tank_1", tank);
+        // Создаём два танка
+        this.createTank("tank_1", -20, 0, Math.PI / 2);
+        this.createTank("tank_2", 20, 0, -Math.PI / 2);
 
-        console.log("Tank created: tank_1");
-
-        // Отправляем игроку его роль
+        // Отправляем игроку его роль и танк
         this.onMessage("requestRole", (client) => {
-            const role = this.roles.get(client.sessionId);
+            const member = this.crewMembers.get(client.sessionId);
 
-            if (role) {
-                client.send("role", role);
+            if (member) {
+                client.send("role", member.role);
+                client.send("tankId", member.tankId);
             }
         });
 
         // Принимаем команды водителя
         this.onMessage("driverInput", (client, input) => {
 
-            if (this.roles.get(client.sessionId) !== "driver") {
-                return;
-            }
+            const member = this.crewMembers.get(client.sessionId);
 
-            if (!input || typeof input !== "object") {
-                return;
-            }
+            if (!member || member.role !== "driver") return;
+            if (!input || typeof input !== "object") return;
 
-            this.driverInput = {
+            const controls = this.tankControls.get(member.tankId);
+            if (!controls) return;
+
+            controls.driverInput = {
                 forward: input.forward === true,
                 backward: input.backward === true,
                 left: input.left === true,
                 right: input.right === true
             };
 
-            this.lastDriverInput = Date.now();
+            controls.lastDriverInput = Date.now();
         });
 
         // Принимаем команды наводчика
         this.onMessage("gunnerInput", (client, input) => {
 
-            if (this.roles.get(client.sessionId) !== "gunner") {
-                return;
-            }
+            const member = this.crewMembers.get(client.sessionId);
+
+            if (!member || member.role !== "gunner") return;
 
             if (
                 !input ||
@@ -75,72 +65,139 @@ export class TankRoom extends Room<GameState> {
                 return;
             }
 
-            this.gunnerInput = {
+            const controls = this.tankControls.get(member.tankId);
+            if (!controls) return;
+
+            controls.gunnerInput = {
                 targetRotation: input.targetRotation,
                 targetElevation: input.targetElevation
             };
 
-            this.lastGunnerInput = Date.now();
+            controls.lastGunnerInput = Date.now();
         });
 
-        // Серверный цикл симуляции
+        // Обновляем все танки
         this.setSimulationInterval((deltaTime) => {
 
             const dt = Math.min(deltaTime / 1000, 0.1);
+            const now = Date.now();
 
-            // Сбрасываем команды при потере связи
-            if (Date.now() - this.lastDriverInput > 500) {
-                this.resetDriverInput();
-            }
+            this.state.tanks.forEach((tank, tankId) => {
 
-            if (Date.now() - this.lastGunnerInput > 500) {
-                this.gunnerInput = null;
-            }
+                const controls = this.tankControls.get(tankId);
+                if (!controls) return;
 
-            // Обновляем положение корпуса
-            updateDriver(tank, this.driverInput, dt);
+                // Сбрасываем устаревшие команды
+                if (now - controls.lastDriverInput > 500) {
+                    this.resetDriverInput(controls);
+                }
 
-            // Обновляем башню и орудие
-            if (this.gunnerInput) {
-                updateGunner(tank, this.gunnerInput, dt);
-            }
+                if (now - controls.lastGunnerInput > 500) {
+                    controls.gunnerInput = null;
+                }
+
+                updateDriver(tank, controls.driverInput, dt);
+
+                if (controls.gunnerInput) {
+                    updateGunner(tank, controls.gunnerInput, dt);
+                }
+            });
 
         }, 1000 / 30);
 
         console.log(`Room created: ${this.roomId}`);
     }
 
+    // Создаём танк и его состояние управления
+    private createTank(
+        tankId: string,
+        x: number,
+        z: number,
+        rotation: number
+    ): void {
+
+        const tank = new TankState();
+
+        tank.x = x;
+        tank.z = z;
+        tank.hullRotation = rotation;
+
+        this.state.tanks.set(tankId, tank);
+
+        this.tankControls.set(tankId, {
+            driverInput: {
+                forward: false,
+                backward: false,
+                left: false,
+                right: false
+            },
+            gunnerInput: null,
+            lastDriverInput: 0,
+            lastGunnerInput: 0
+        });
+
+        console.log(`Tank created: ${tankId}`);
+    }
+
+    // Назначаем свободное место в экипаже
     onJoin(client: Client) {
-        const role = Array.from(this.roles.values())
-            .includes("driver") ? "gunner" : "driver";
 
-        this.roles.set(client.sessionId, role);
+        const roles: CrewRole[] = ["driver", "gunner"];
 
-        console.log(
-            `Player joined: ${client.sessionId}, role: ${role}`
-        );
+        for (const tankId of this.state.tanks.keys()) {
+            for (const role of roles) {
+
+                const occupied = Array.from(
+                    this.crewMembers.values()
+                ).some(member =>
+                    member.tankId === tankId &&
+                    member.role === role
+                );
+
+                if (!occupied) {
+
+                    this.crewMembers.set(client.sessionId, {
+                        tankId,
+                        role
+                    });
+
+                    console.log(
+                        `Player joined: ${client.sessionId}, ` +
+                        `tank: ${tankId}, role: ${role}`
+                    );
+
+                    return;
+                }
+            }
+        }
     }
 
     onLeave(client: Client) {
 
-        // Сбрасываем команды отключившегося игрока
-        const role = this.roles.get(client.sessionId);
+        const member = this.crewMembers.get(client.sessionId);
 
-        if (role === "driver") {
-            this.resetDriverInput();
+        if (member) {
+
+            const controls = this.tankControls.get(member.tankId);
+
+            if (controls) {
+                if (member.role === "driver") {
+                    this.resetDriverInput(controls);
+                }
+
+                if (member.role === "gunner") {
+                    controls.gunnerInput = null;
+                }
+            }
         }
 
-        if (role === "gunner") {
-            this.gunnerInput = null;
-        }
-
-        this.roles.delete(client.sessionId);
+        this.crewMembers.delete(client.sessionId);
 
         console.log(`Player left: ${client.sessionId}`);
     }
 
-    private resetDriverInput(): void {
-        this.driverInput = {
+    private resetDriverInput(controls: TankControls): void {
+        controls.driverInput = {
             forward: false,
             backward: false,
             left: false,
