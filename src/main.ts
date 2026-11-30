@@ -19,6 +19,8 @@ import { setupGunnerController } from "./controllers/gunnerController";
 import { createDriverCamera } from "./cameras/driverCamera";
 import { createGunnerCamera } from "./cameras/gunnerCamera";
 import { createSniperCamera } from "./cameras/sniperCamera";
+import { connectToRoom } from "./network/connection";
+import { Room } from "colyseus.js";
 
 
 // Получаем холст для отображения игры
@@ -76,6 +78,30 @@ groundMaterial.specularColor = Color3.Black();
 
 ground.material = groundMaterial;
 
+// Отладочная сетка на поверхности карты
+const gridLines: Vector3[][] = [];
+
+for (let i = -100; i <= 100; i += 5) {
+    gridLines.push([
+        new Vector3(i, 0.02, -100),
+        new Vector3(i, 0.02, 100)
+    ]);
+
+    gridLines.push([
+        new Vector3(-100, 0.02, i),
+        new Vector3(100, 0.02, i)
+    ]);
+}
+
+const grid = MeshBuilder.CreateLineSystem(
+    "debugGrid",
+    { lines: gridLines },
+    scene
+);
+
+grid.color = new Color3(0.65, 0.65, 0.65);
+grid.isPickable = false;
+
 // Создаём направленный солнечный свет
 const sun = new DirectionalLight(
     "sun",
@@ -104,14 +130,84 @@ const obstacleMaterial = new StandardMaterial(
 obstacleMaterial.diffuseColor = new Color3(0.6, 0.6, 0.6);
 obstacle.material = obstacleMaterial;
 
+// Роль локального игрока
+let playerRole = "";
+let gameRoom: Room | null = null;
+
 // Создаём тестовый танк
 const tank = createTank(scene);
+// Целевое состояние танка, полученное от сервера
+const targetTankState = {
+    x: 0,
+    z: 0,
+    hullRotation: 0,
+    turretRotation: 0,
+    gunElevation: 0
+};
+
+// Сглаживание углов с учётом кратчайшего направления
+function lerpAngle(
+    current: number,
+    target: number,
+    factor: number
+): number {
+    const difference = target - current;
+
+    return current + Math.atan2(
+        Math.sin(difference),
+        Math.cos(difference)
+    ) * factor;
+}
+
+// Плавное обновление модели танка
+scene.onBeforeRenderObservable.add(() => {
+
+    const dt = engine.getDeltaTime() / 1000;
+    const factor = 1 - Math.exp(-20 * dt);
+
+    tank.root.position.x +=
+        (targetTankState.x - tank.root.position.x) * factor;
+
+    tank.root.position.z +=
+        (targetTankState.z - tank.root.position.z) * factor;
+
+    tank.root.rotation.y = lerpAngle(
+        tank.root.rotation.y,
+        targetTankState.hullRotation,
+        factor
+    );
+
+    tank.turretPivot.rotation.y = lerpAngle(
+        tank.turretPivot.rotation.y,
+        targetTankState.turretRotation,
+        factor
+    );
+
+    tank.gunPivot.rotation.x = lerpAngle(
+        tank.gunPivot.rotation.x,
+        -targetTankState.gunElevation,
+        factor
+    );
+});
 
 // Подключаем управление водителем
-setupDriverController(scene, tank);
+setupDriverController(
+    scene,
+    () => playerRole === "driver",
+    (input) => {
+        gameRoom?.send("driverInput", input);
+    }
+);
 
 // Подключаем управление наводчиком
-setupGunnerController(scene, tank);
+setupGunnerController(
+    scene,
+    tank,
+    () => playerRole === "gunner",
+    (input) => {
+        gameRoom?.send("gunnerInput", input);
+    }
+);
 
 // Создаём и активируем камеру водителя
 const driverCamera = createDriverCamera(scene, tank);
@@ -131,28 +227,7 @@ document.getElementById("driverView")!.style.display = "none";
 
 // Переключаем камеры для локального тестирования
 const driverView = document.getElementById("driverView")!;
-
-window.addEventListener("keydown", (event) => {
-    switch (event.code) {
-        case "Digit1":
-            camera.detachControl();
-            scene.activeCamera = driverCamera;
-            driverView.style.display = "flex";
-            break;
-
-        case "Digit2":
-            camera.detachControl();
-            scene.activeCamera = gunnerCamera;
-            driverView.style.display = "none";
-            break;
-
-        case "Digit3":
-            scene.activeCamera = camera;
-            camera.attachControl(canvas, true);
-            driverView.style.display = "none";
-            break;
-    }
-});
+;
 
 // Смещаем тестовое препятствие
 obstacle.position.x = 10;
@@ -283,3 +358,34 @@ engine.runRenderLoop(() => {
 window.addEventListener("resize", () => {
     engine.resize();
 });
+
+connectToRoom(
+    (role) => {
+        playerRole = role;
+
+        if (role === "driver") {
+            scene.activeCamera = driverCamera;
+            driverView.style.display = "flex";
+        }
+
+        if (role === "gunner") {
+            scene.activeCamera = gunnerCamera;
+            driverView.style.display = "none";
+        }
+    },
+    (state) => {
+        // Сохраняем актуальное серверное состояние
+        targetTankState.x = state.x;
+        targetTankState.z = state.z;
+        targetTankState.hullRotation = state.hullRotation;
+        targetTankState.turretRotation = state.turretRotation;
+        targetTankState.gunElevation = state.gunElevation;
+    }
+).then(room => {
+    gameRoom = room;
+
+    room.onLeave(() => {
+        gameRoom = null;
+        playerRole = "";
+    });
+}).catch(error => console.error("Connection failed:", error));

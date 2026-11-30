@@ -7,15 +7,22 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc && vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "server": "ts-node --project server/tsconfig.json server/index.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@babylonjs/core": "7.54.3"
+    "@babylonjs/core": "7.54.3",
+    "@colyseus/schema": "2.0.37",
+    "@colyseus/ws-transport": "0.15.3",
+    "colyseus": "0.15.17",
+    "colyseus.js": "0.15.28"
   },
   "devDependencies": {
+    "@types/node": "16.18.126",
+    "ts-node": "10.9.2",
     "typescript": "5.4.5",
     "vite": "4.5.14"
   }
