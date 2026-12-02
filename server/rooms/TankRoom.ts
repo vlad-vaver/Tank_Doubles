@@ -373,12 +373,28 @@ export class TankRoom extends Room<GameState> {
 
             const hit = findShellHit(start, shell, shell.ownerTankId, this.state.tanks);
             if (hit) {
+                // Отправляем точку попадания всем игрокам
+                this.broadcast("shellHit", {
+                    x: start.x + (shell.x - start.x) * hit.t,
+                    y: start.y + (shell.y - start.y) * hit.t,
+                    z: start.z + (shell.z - start.z) * hit.t
+                });
                 if (hit.kind === "tank") {
                     const target = this.state.tanks.get(hit.tankId);
 
                     if (target) {
                         // Наносим урон танку
+                        const previousHp = target.hp;
                         target.hp = Math.max(0, target.hp - SHELL_DAMAGE);
+
+                        // Отправляем событие уничтожения танка
+                        if (previousHp > 0 && target.hp === 0) {
+                            this.broadcast("tankDestroyed", {
+                                x: target.x,
+                                y: 1,
+                                z: target.z
+                            });
+                        }
 
                         console.log(`${hit.tankId} received ${SHELL_DAMAGE} damage. HP: ${target.hp}`);
                     }

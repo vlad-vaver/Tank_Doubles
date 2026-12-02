@@ -12,7 +12,6 @@ export class AudioManager {
         this.load("engine", "engine.wav", true);
         this.load("turret", "turret.mp3", true);
         this.load("reload", "reload.mp3");
-        this.load("hit", "hit.mp3");
         this.load("destruction", "destruction.mp3");
     }
 
@@ -58,6 +57,30 @@ export class AudioManager {
         if (!sound.isPlaying) {
             sound.play();
         }
+    }
+
+    // Воспроизводим независимый пространственный звук
+    playSpatial(
+        name: string,
+        position: Vector3,
+        volume = 0.5
+    ): void {
+        const buffer = this.sounds.get(name)?.getAudioBuffer();
+        if (!buffer) return;
+
+        const sound = new Sound(name, buffer, this.scene, null, {
+            autoplay: false,
+            loop: false,
+            spatialSound: true,
+            distanceModel: "linear",
+            maxDistance: 150,
+            refDistance: 5,
+            volume
+        });
+
+        sound.setPosition(position);
+        sound.onEndedObservable.addOnce(() => sound.dispose());
+        sound.play();
     }
 
     // Остановка звука

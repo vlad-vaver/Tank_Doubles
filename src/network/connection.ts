@@ -30,6 +30,12 @@ export interface ShellState {
     ownerTankId: string;
 }
 
+export interface ShellHit {
+    x: number;
+    y: number;
+    z: number;
+}
+
 export interface SpottedTank {
     tankId: string;
     x: number;
@@ -52,7 +58,9 @@ export async function connectToRoom(
     onTankAssigned: (tankId: string) => void,
     onShellsUpdated: (shells: Map<string, ShellState>) => void,
     onBattleResult: (winnerTankId: string, battleFinished: boolean) => void,
-    onSpottedTanksUpdated: (tanks: SpottedTank[]) => void
+    onSpottedTanksUpdated: (tanks: SpottedTank[]) => void,
+    onShellHit: (hit: ShellHit) => void,
+    onTankDestroyed: (position: ShellHit) => void
 ): Promise<Room> {
 
     const room = await client.joinOrCreate<GameState>("tank_room");
@@ -87,6 +95,16 @@ export async function connectToRoom(
     // Получаем обнаруженные позиции противников
     room.onMessage("spottedTanks", (tanks: SpottedTank[]) => {
         onSpottedTanksUpdated(tanks);
+    });
+
+    // Получаем событие попадания снаряда
+    room.onMessage("shellHit", (hit: ShellHit) => {
+        onShellHit(hit);
+    });
+
+    // Получаем событие уничтожения танка
+    room.onMessage("tankDestroyed", (position: ShellHit) => {
+        onTankDestroyed(position);
     });
 
     room.send("requestRole");

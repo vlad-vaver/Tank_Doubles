@@ -334,7 +334,24 @@ connectToRoom(
         tryInitializePlayer();
     },
     (state, tankId) => {
-        reloadByTank.set(tankId, { ...state,
+        // Воспроизводим звук завершения перезарядки
+        const previousState = reloadByTank.get(tankId);
+
+        if (
+            playerInitialized &&
+            gameRoom &&
+            !battleFinished &&
+            tankId === playerTankId &&
+            state.hp > 0 &&
+            previousState &&
+            previousState.reloadRemaining > 0 &&
+            state.reloadRemaining === 0
+        ) {
+            audioManager.stop("reload");
+            audioManager.play("reload");
+        }
+        reloadByTank.set(tankId, {
+            ...state,
             hp: state.hp, reloadRemaining: state.reloadRemaining,
             reloadSequence: state.reloadSequence, reloadProgress: state.reloadProgress,
             reloadAttemptId: state.reloadAttemptId, reloadErrors: state.reloadErrors
@@ -399,6 +416,16 @@ connectToRoom(
     },
     (tanks) => {
         spottedTanks = tanks;
+    },
+    (hit) => {
+        shellManager.playHit(hit.x, hit.y, hit.z);
+    },
+    (position) => {
+        audioManager.playSpatial(
+            "destruction",
+            new Vector3(position.x, position.y, position.z),
+            0.7
+        );
     }
 ).then(room => {
     gameRoom = room;

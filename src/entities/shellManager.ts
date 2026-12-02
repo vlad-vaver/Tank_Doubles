@@ -22,6 +22,7 @@ export class ShellManager {
     private shells = new Map<string, Mesh>();
     private material: StandardMaterial;
     private shotSound: Sound;
+    private hitSound: Sound;
 
     constructor(private scene: Scene) {
 
@@ -30,6 +31,18 @@ export class ShellManager {
             autoplay: false,
             loop: false
         });
+
+        // Загружаем звук попадания
+        this.hitSound = new Sound(
+            "hitTemplate",
+            "/sounds/hit.mp3",
+            scene,
+            null,
+            {
+                autoplay: false,
+                loop: false
+            }
+        );
 
         // Общий материал снарядов
         this.material = new StandardMaterial(
@@ -88,6 +101,26 @@ export class ShellManager {
         });
 
         if (!isOwnTank) sound.setPosition(position);
+        sound.onEndedObservable.addOnce(() => sound.dispose());
+        sound.play();
+    }
+
+    // Воспроизводим пространственный звук попадания
+    playHit(x: number, y: number, z: number): void {
+        const buffer = this.hitSound.getAudioBuffer();
+        if (!buffer) return;
+
+        const sound = new Sound("hit", buffer, this.scene, null, {
+            autoplay: false,
+            loop: false,
+            spatialSound: true,
+            distanceModel: "linear",
+            maxDistance: 150,
+            refDistance: 5,
+            volume: 0.5
+        });
+
+        sound.setPosition(new Vector3(x, y, z));
         sound.onEndedObservable.addOnce(() => sound.dispose());
         sound.play();
     }
