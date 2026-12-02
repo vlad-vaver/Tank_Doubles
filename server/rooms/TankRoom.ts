@@ -6,7 +6,7 @@ import { updateGunner } from "../controllers/gunnerController";
 import { CrewMember, CrewRole } from "../types/CrewMember";
 import { createShell, updateShell } from "../controllers/combatController";
 import { ShellRuntime } from "../types/ShellRuntime";
-import { SHELL_LIFETIME, RELOAD_TIME, SHELL_DAMAGE, TANK_MAX_HP } from "../../shared/combatConfig";
+import { SHELL_LIFETIME, RELOAD_SEQUENCE_LENGTH, RELOAD_KEY_COUNT, SHELL_DAMAGE, TANK_MAX_HP } from "../../shared/combatConfig";
 import { findShellHit } from "../physics/shellCollision";
 import { TankControls } from "../types/TankControls";
 import {
@@ -108,11 +108,43 @@ export class TankRoom extends Room<GameState> {
             if (tank.reloadRemaining > 0) return;
 
             // Запускаем перезарядку
-            tank.reloadRemaining = RELOAD_TIME;
+            tank.reloadRemaining = 1;
+            tank.reloadSequence = Array.from(
+                { length: RELOAD_SEQUENCE_LENGTH },
+                () => String(1 + Math.floor(Math.random() * RELOAD_KEY_COUNT))
+            ).join("");
+            tank.reloadProgress = 0;
+            tank.reloadErrors = 0;
+            tank.reloadAttemptId++;
 
             const shellId = String(++this.nextShellId);
             this.state.shells.set(shellId, createShell(tank, member.tankId));
             this.shellRuntime.set(shellId, { lifetime: SHELL_LIFETIME });
+        });
+
+        // Проверяем нажатия водителя при перезарядке
+        this.onMessage("reloadInput", (client, input) => {
+            if (this.state.battleFinished) return;
+            const member = this.crewMembers.get(client.sessionId);
+            if (!member || member.role !== "driver") return;
+
+            const tank = this.state.tanks.get(member.tankId);
+            if (!tank || tank.hp <= 0 || tank.reloadRemaining === 0) return;
+            if (!input || input.attemptId !== tank.reloadAttemptId) return;
+            if (!Number.isInteger(input.key) || input.key < 1 ||
+                input.key > RELOAD_KEY_COUNT) return;
+
+            if (String(input.key) !== tank.reloadSequence[tank.reloadProgress]) {
+                tank.reloadProgress = 0;
+                tank.reloadErrors++;
+                return;
+            }
+
+            tank.reloadProgress++;
+            if (tank.reloadProgress === RELOAD_SEQUENCE_LENGTH) {
+                tank.reloadRemaining = 0;
+                tank.reloadSequence = "";
+            }
         });
 
         // Принимаем запрос на повторный бой
@@ -137,12 +169,6 @@ export class TankRoom extends Room<GameState> {
                     tank.speed = 0;
                     return;
                 }
-
-                // Обновляем оставшееся время перезарядки
-                tank.reloadRemaining = Math.max(
-                    0,
-                    tank.reloadRemaining - dt
-                );
 
                 const controls = this.tankControls.get(tankId);
                 if (!controls) return;
@@ -282,6 +308,9 @@ export class TankRoom extends Room<GameState> {
             tank.speed = 0;
             tank.hp = TANK_MAX_HP;
             tank.reloadRemaining = 0;
+            tank.reloadSequence = "";
+            tank.reloadProgress = 0;
+            tank.reloadErrors = 0;
 
             // Сбрасываем команды управления
             const controls = this.tankControls.get(tankId);

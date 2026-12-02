@@ -3,7 +3,9 @@ import {
     Mesh,
     MeshBuilder,
     StandardMaterial,
-    Color3
+    Color3,
+    Sound,
+    Vector3
 } from "@babylonjs/core";
 
 import { SHELL_DIAMETER } from "../../shared/combatConfig";
@@ -12,14 +14,22 @@ interface ShellPosition {
     x: number;
     y: number;
     z: number;
+    ownerTankId: string;
 }
 
 export class ShellManager {
 
     private shells = new Map<string, Mesh>();
     private material: StandardMaterial;
+    private shotSound: Sound;
 
     constructor(private scene: Scene) {
+
+        // Загружаем общий ресурс звука выстрела
+        this.shotSound = new Sound("shotTemplate", "/sounds/shot.mp3", scene, null, {
+            autoplay: false,
+            loop: false
+        });
 
         // Общий материал снарядов
         this.material = new StandardMaterial(
@@ -32,7 +42,7 @@ export class ShellManager {
     }
 
     // Создаём или обновляем модель снаряда
-    updateState(shellId: string, state: ShellPosition): void {
+    updateState(shellId: string, state: ShellPosition, playerTankId = ""): void {
 
         let shell = this.shells.get(shellId);
 
@@ -51,9 +61,35 @@ export class ShellManager {
             shell.isPickable = false;
 
             this.shells.set(shellId, shell);
+
+            if (playerTankId) {
+                this.playShot(state, playerTankId);
+            }
         }
 
         shell.position.set(state.x, state.y, state.z);
+    }
+
+    // Создаём независимый источник для каждого выстрела
+    private playShot(state: ShellPosition, playerTankId: string): void {
+        const buffer = this.shotSound.getAudioBuffer();
+        if (!buffer) return;
+
+        const isOwnTank = state.ownerTankId === playerTankId;
+        const position = new Vector3(state.x, state.y, state.z);
+        const sound = new Sound("shot", buffer, this.scene, null, {
+            autoplay: false,
+            loop: false,
+            spatialSound: !isOwnTank,
+            distanceModel: "linear",
+            maxDistance: 150,
+            refDistance: 5,
+            volume: 0.4
+        });
+
+        if (!isOwnTank) sound.setPosition(position);
+        sound.onEndedObservable.addOnce(() => sound.dispose());
+        sound.play();
     }
 
     // Удаляем неактивные снаряды

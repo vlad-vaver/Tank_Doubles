@@ -1,9 +1,10 @@
 import {
     Engine, Scene, Color4, FreeCamera, Vector3, MeshBuilder,
-    HemisphericLight, StandardMaterial, Color3, DirectionalLight
+    HemisphericLight, StandardMaterial, Color3, DirectionalLight,
+    AudioEngine
 } from "@babylonjs/core";
 import "./style.css";
-import { connectToRoom, SpottedTank } from "./network/connection";
+import { connectToRoom, SpottedTank, NetworkTankState } from "./network/connection";
 import { ShellManager } from "./entities/shellManager";
 import { TankManager } from "./entities/tankManager";
 import { setupPlayerController } from "./controllers/playerController";
@@ -11,9 +12,12 @@ import { Room } from "colyseus.js";
 import { MAP_SIZE, OBSTACLES } from "../shared/mapConfig";
 import { TANK_MAX_HP } from "../shared/combatConfig";
 import { drawMinimap } from "./ui/minimap";
+import { AudioManager } from "./audio/audioManager";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
-const engine = new Engine(canvas, true);
+const engine = new Engine(canvas, true, {
+    audioEngine: true
+});
 const scene = new Scene(engine);
 scene.clearColor = new Color4(0.65, 0.75, 0.85, 1);
 
@@ -113,9 +117,14 @@ for (const config of OBSTACLES) {
 }
 
 const tankManager = new TankManager(scene);
+const audioManager = new AudioManager(scene);
+// Разблокируем аудио после первого клика
+window.addEventListener("pointerdown", () => {
+    Engine.audioEngine?.unlock();
+}, { once: true });
 const shellManager = new ShellManager(scene);
-// Храним последнее серверное время перезарядки каждого танка
-const reloadByTank = new Map<string, number>();
+// Храним серверное состояние перезарядки
+const reloadByTank = new Map<string, NetworkTankState>();
 let playerRole = "";
 let playerTankId = "";
 let gameRoom: Room | null = null;
@@ -185,6 +194,120 @@ scene.onBeforeRenderObservable.add(() => {
     drawMinimap(minimap, state, spottedTanks);
 });
 
+// Обновляем звук двигателя
+scene.onBeforeRenderObservable.add(() => {
+
+    const state = tankManager.getTankState(playerTankId);
+
+    if (!gameRoom || !playerInitialized ||
+        !state || state.hp <= 0 || battleFinished) {
+
+        audioManager.stop("engine");
+        return;
+    }
+
+    // Определяем интенсивность работы двигателя
+    const speedRatio = Math.min(
+        Math.abs(state.speed) / (40 / 3.6),
+        1
+    );
+
+    // Громкость двигателя
+    audioManager.setVolume("engine", 0.1 + speedRatio * 0.08);
+
+    // Обороты двигателя
+    audioManager.setPlaybackRate("engine", 0.3 + speedRatio * 0.7);
+
+    // Воспроизведение без пространственной привязки
+    audioManager.play("engine");
+});
+
+// Обновляем звуки двигателей противников
+scene.onBeforeRenderObservable.add(() => {
+
+    for (const tankId of tankManager.getTankIds()) {
+
+        const state = tankManager.getTankState(tankId);
+        const tank = tankManager.getTank(tankId);
+
+        if (
+            !gameRoom ||
+            !playerInitialized ||
+            battleFinished ||
+            tankId === playerTankId ||
+            !state ||
+            !tank ||
+            state.hp <= 0
+        ) {
+            audioManager.stopEnemyEngine(tankId);
+            continue;
+        }
+
+        const speedRatio = Math.min(
+            Math.abs(state.speed) / (40 / 3.6),
+            1
+        );
+
+        audioManager.updateEnemyEngine(
+            tankId,
+            tank.root.position,
+            speedRatio
+        );
+    }
+});
+
+// Храним предыдущие углы башен
+const previousTurretRotations = new Map<string, number>();
+
+// Обновляем звуки вращения башен
+scene.onBeforeRenderObservable.add(() => {
+
+    const deltaTime = Math.max(
+        engine.getDeltaTime() / 1000,
+        0.001
+    );
+
+    for (const tankId of tankManager.getTankIds()) {
+
+        const tank = tankManager.getTank(tankId);
+        const state = tankManager.getTankState(tankId);
+
+        if (!tank || !state) continue;
+
+        const rotation = tank.turretPivot.rotation.y;
+
+        const previousRotation =
+            previousTurretRotations.get(tankId) ?? rotation;
+
+        const difference = rotation - previousRotation;
+
+        // Учитываем переход через границу углов
+        const angleDelta = Math.atan2(
+            Math.sin(difference),
+            Math.cos(difference)
+        );
+
+        const angularSpeed = Math.abs(angleDelta) / deltaTime;
+
+        previousTurretRotations.set(tankId, rotation);
+
+        const isRotating =
+            gameRoom !== null &&
+            playerInitialized &&
+            !battleFinished &&
+            state.hp > 0 &&
+            angularSpeed > 0.02;
+
+        audioManager.updateTurret(
+            tankId,
+            tank.root.position,
+            tankId === playerTankId,
+            isRotating,
+            deltaTime
+        );
+    }
+});
+
 // Ждём роль, идентификатор, модель и подключение
 function tryInitializePlayer(): void {
     if (playerInitialized || !gameRoom || !playerTankId) return;
@@ -211,7 +334,11 @@ connectToRoom(
         tryInitializePlayer();
     },
     (state, tankId) => {
-        reloadByTank.set(tankId, state.reloadRemaining);
+        reloadByTank.set(tankId, { ...state,
+            hp: state.hp, reloadRemaining: state.reloadRemaining,
+            reloadSequence: state.reloadSequence, reloadProgress: state.reloadProgress,
+            reloadAttemptId: state.reloadAttemptId, reloadErrors: state.reloadErrors
+        });
         tankManager.updateState(tankId, state);
         tryInitializePlayer();
     },
@@ -224,7 +351,7 @@ connectToRoom(
         const activeIds = new Set<string>();
         shells.forEach((state, shellId) => {
             activeIds.add(shellId);
-            shellManager.updateState(shellId, state);
+            shellManager.updateState(shellId, state, playerTankId);
         });
         shellManager.removeInactive(activeIds);
     },

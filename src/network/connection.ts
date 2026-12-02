@@ -15,14 +15,19 @@ export interface TankState {
 // Сетевое состояние танка с боевыми параметрами
 export interface NetworkTankState extends TankState {
     reloadRemaining: number;
+    reloadSequence: string;
+    reloadProgress: number;
+    reloadAttemptId: number;
+    reloadErrors: number;
     hp: number;
 }
 
-// Положение снаряда на клиенте
+// Состояние снаряда на клиенте
 export interface ShellState {
     x: number;
     y: number;
     z: number;
+    ownerTankId: string;
 }
 
 export interface SpottedTank {
@@ -39,7 +44,7 @@ interface GameState {
     winnerTankId: string;
 }
 
-const client = new Client("ws://127.0.0.1:2567");
+const client = new Client(`ws://${window.location.hostname}:2567`);
 
 export async function connectToRoom(
     onRoleAssigned: (role: string) => void,

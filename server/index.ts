@@ -11,6 +11,6 @@ const gameServer = new Server({
 gameServer.define("tank_room", TankRoom);
 
 // Запускаем сервер
-gameServer.listen(2567, "127.0.0.1").then(() => {
+gameServer.listen(2567, "0.0.0.0").then(() => {
     console.log("Game server started on port 2567");
 });

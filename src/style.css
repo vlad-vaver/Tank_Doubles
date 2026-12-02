@@ -83,7 +83,7 @@ html, body {
     top: calc(50% + 32px);
     left: 50%;
     transform: translateX(-50%);
-    width: 120px;
+    width: 180px;
     color: white;
     font: bold 13px Arial, sans-serif;
     text-align: center;
@@ -202,3 +202,38 @@ html, body {
     display: none;
     z-index: 10;
 }
+
+/* Ручная перезарядка водителя */
+#driverReload {
+    position: fixed;
+    top: 72%;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 12px 18px;
+    background: rgba(20, 24, 20, 0.9);
+    border: 1px solid #777;
+    border-radius: 6px;
+    color: #eee;
+    font: bold 14px Arial, sans-serif;
+    text-align: center;
+    pointer-events: none;
+    z-index: 11;
+}
+#driverReloadKeys {
+    display: flex;
+    gap: 8px;
+    margin: 10px 0;
+}
+#driverReloadKeys span {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border: 1px solid #777;
+    border-radius: 4px;
+    background: #303430;
+    font-size: 24px;
+}
+#driverReloadKeys .done { background: #284b2e; color: #91d49a; border-color: #75b879; }
+#driverReloadKeys .next { background: #625127; color: #ffdb85; border-color: #e9b64d; }
+#driverReload.error #driverReloadKeys span { background: #672828; border-color: #ff6666; color: #fff; }

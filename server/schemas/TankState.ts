@@ -15,8 +15,14 @@ export class TankState extends Schema {
     // Скорость движения
     @type("number") speed = 0;
 
-    // Оставшееся время перезарядки
+    // Флаг перезарядки для совместимости с клиентом
     @type("number") reloadRemaining = 0;
+    // Комбинация и прогресс ручной перезарядки
+    @type("string") reloadSequence = "";
+    @type("number") reloadProgress = 0;
+    @type("number") reloadAttemptId = 0;
+    @type("number") reloadErrors = 0;
+
     // Текущая прочность танка
     @type("number") hp = TANK_MAX_HP;
 }

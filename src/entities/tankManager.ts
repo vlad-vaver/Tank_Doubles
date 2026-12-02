@@ -85,6 +85,11 @@ export class TankManager {
         return this.tanks.get(tankId)?.model;
     }
 
+    // Получаем идентификаторы всех танков
+    getTankIds(): string[] {
+        return Array.from(this.tanks.keys());
+    }
+
     // Мгновенно устанавливаем серверные позиции танков
     snapToState(): void {
         for (const tank of this.tanks.values()) {

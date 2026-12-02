@@ -1,6 +1,7 @@
 import { Scene, Vector3, Ray, Matrix } from "@babylonjs/core";
 import { Tank } from "../entities/tank";
-import { RELOAD_TIME } from "../../shared/combatConfig";
+import { RELOAD_SEQUENCE_LENGTH, RELOAD_KEY_COUNT } from "../../shared/combatConfig";
+import type { NetworkTankState } from "../network/connection";
 import { setupDriverController } from "./driverController";
 import { setupGunnerController } from "./gunnerController";
 import { createDriverCamera } from "../cameras/driverCamera";
@@ -15,7 +16,7 @@ export function setupPlayerController(
     role: "driver" | "gunner",
     isConnected: () => boolean,
     send: (type: string, input: object) => void,
-    getReloadRemaining: () => number | undefined
+    getReloadState: () => NetworkTankState | undefined
 ): void {
     const driverCamera = createDriverCamera(scene, tank);
     const gunnerCamera = createGunnerCamera(scene, tank);
@@ -60,22 +61,66 @@ export function setupPlayerController(
         driverView.style.display = isConnected() && role === "driver" ? "flex" : "none";
     });
 
-    // Показываем серверное состояние перезарядки
+    // Отправляем отдельные нажатия цифровых клавиш водителя
+    window.addEventListener("keydown", event => {
+        if (role !== "driver" || !isConnected() || event.repeat ||
+            event.ctrlKey || event.altKey || event.metaKey) return;
+        const state = getReloadState();
+        if (!state || state.hp <= 0 || state.reloadRemaining <= 0) return;
+        if (!/^(Digit|Numpad)[1-9]$/.test(event.code)) return;
+        const key = Number(event.code.slice(-1));
+        if (key > RELOAD_KEY_COUNT) return;
+        event.preventDefault();
+        send("reloadInput", { key, attemptId: state.reloadAttemptId });
+    });
+
+    // Показываем прогресс обоим членам экипажа
     const reload = document.getElementById("gunnerReload")!;
     const reloadText = document.getElementById("gunnerReloadText")!;
     const reloadFill = document.getElementById("gunnerReloadFill")!;
+    const driverReload = document.getElementById("driverReload")!;
+    const keys = document.getElementById("driverReloadKeys")!;
+    const driverProgress = document.getElementById("driverReloadProgress")!;
+    let lastAttempt = -1;
+    let lastErrors = 0;
+    let errorUntil = 0;
 
     scene.onBeforeRenderObservable.add(() => {
-        const remaining = getReloadRemaining();
-        reload.hidden = !isConnected() || role !== "gunner" ||
-            remaining === undefined || !Number.isFinite(remaining);
-        if (reload.hidden || remaining === undefined) return;
+        const state = getReloadState();
+        const active = isConnected() && !!state && state.hp > 0;
+        reload.hidden = !active || role !== "gunner";
+        driverReload.hidden = !active || role !== "driver" ||
+            !state || state.reloadRemaining <= 0;
+        if (!active || !state) return;
 
-        const ready = remaining <= 0;
-        const progress = Math.max(0, Math.min(1, 1 - remaining / RELOAD_TIME));
-        reload.classList.toggle("ready", ready);
-        reloadText.textContent = ready ? "ГОТОВ" : `${(Math.ceil(remaining * 10) / 10).toFixed(1)} с`;
-        reloadFill.style.width = `${progress * 100}%`;
+        const ready = state.reloadRemaining <= 0;
+        const progress = ready ? RELOAD_SEQUENCE_LENGTH : state.reloadProgress;
+        if (!reload.hidden) {
+            reload.classList.toggle("ready", ready);
+            reloadText.textContent = ready ? "ГОТОВ" :
+                `ПЕРЕЗАРЯДКА ${progress}/${RELOAD_SEQUENCE_LENGTH}`;
+            reloadFill.style.width = `${100 * progress / RELOAD_SEQUENCE_LENGTH}%`;
+        }
+        if (driverReload.hidden) return;
+
+        if (lastAttempt !== state.reloadAttemptId) {
+            lastAttempt = state.reloadAttemptId;
+            lastErrors = 0;
+            errorUntil = 0;
+            keys.replaceChildren(...Array.from(state.reloadSequence, digit => {
+                const cell = document.createElement("span");
+                cell.textContent = digit;
+                return cell;
+            }));
+        }
+        if (state.reloadErrors > lastErrors) errorUntil = performance.now() + 250;
+        lastErrors = state.reloadErrors;
+        driverReload.classList.toggle("error", performance.now() < errorUntil);
+        Array.from(keys.children).forEach((cell, index) => {
+            cell.classList.toggle("done", index < progress);
+            cell.classList.toggle("next", index === progress);
+        });
+        driverProgress.textContent = `${progress}/${RELOAD_SEQUENCE_LENGTH}`;
     });
 
     // Индикатор фактического направления орудия
