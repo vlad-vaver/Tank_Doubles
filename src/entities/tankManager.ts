@@ -6,6 +6,8 @@ import { Color3, StandardMaterial } from "@babylonjs/core";
 interface ManagedTank {
     model: Tank;
     targetState: TankState;
+    originalColors: Map<StandardMaterial, Color3>;
+    isDestroyed: boolean;
 }
 
 export class TankManager {
@@ -25,6 +27,13 @@ export class TankManager {
         if (!tank) {
 
             const model = createTank(this.scene);
+            // Сохраняем оригинальные цвета материалов
+            const originalColors = new Map<StandardMaterial, Color3>();
+            for (const mesh of model.root.getChildMeshes()) {
+                if (mesh.material instanceof StandardMaterial) {
+                    originalColors.set(mesh.material, mesh.material.diffuseColor.clone());
+                }
+            }
             // Подключаем все части танка к системе теней
             for (const mesh of model.root.getChildMeshes()) {
                 this.shadowGenerator.addShadowCaster(mesh, false);
@@ -42,6 +51,8 @@ export class TankManager {
 
             tank = {
                 model,
+                originalColors,
+                isDestroyed: false,
                 targetState: {
                     x: state.x,
                     z: state.z,
@@ -68,17 +79,14 @@ export class TankManager {
             reloadRemaining: state.reloadRemaining,
             hp: state.hp
         };
-        // Обновляем цвет танка в зависимости от его состояния
-        for (const mesh of tank.model.root.getChildMeshes()) {
-            if (mesh.material instanceof StandardMaterial) {
-                const isTrack = mesh.name === "leftTrack"
-                    || mesh.name === "rightTrack";
-
-                if (state.hp <= 0 || isTrack) {
-                    mesh.material.diffuseColor.set(0.15, 0.15, 0.15);
-                } else {
-                    mesh.material.diffuseColor.set(0.3, 0.4, 0.2);
-                }
+        // Обновляем материалы при уничтожении или возрождении
+        const isDestroyed = state.hp <= 0;
+        if (tank.isDestroyed !== isDestroyed) {
+            tank.isDestroyed = isDestroyed;
+            for (const [material, originalColor] of tank.originalColors) {
+                material.diffuseColor.copyFrom(
+                    isDestroyed ? originalColor.scale(0.3) : originalColor
+                );
             }
         }
     }
