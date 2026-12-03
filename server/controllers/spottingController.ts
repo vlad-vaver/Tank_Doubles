@@ -1,5 +1,8 @@
 import { TankState } from "../schemas/TankState";
-import { OBSTACLES } from "../../shared/mapConfig";
+import {
+    OBSTACLES,
+    getObstacleDimensions
+} from "../../shared/mapConfig";
 import {
     SPOTTING_RANGE,
     SPOTTING_ANGLE,
@@ -66,11 +69,20 @@ export function canSpot(
     // Проверяем наличие зданий между танками
     for (const obstacle of OBSTACLES) {
         // Низкие препятствия не блокируют обзор
-        if (obstacle.height < SPOTTING_HEIGHT) continue;
-        const minX = obstacle.x - obstacle.width / 2;
-        const maxX = obstacle.x + obstacle.width / 2;
-        const minZ = obstacle.z - obstacle.depth / 2;
-        const maxZ = obstacle.z + obstacle.depth / 2;
+        // Проверяем высоту препятствия относительно линии обзора
+        const elevation = obstacle.y ?? 0;
+
+        if (
+            elevation > SPOTTING_HEIGHT ||
+            elevation + obstacle.height < SPOTTING_HEIGHT
+        ) continue;
+        const { width, depth } =
+            getObstacleDimensions(obstacle);
+
+        const minX = obstacle.x - width / 2;
+        const maxX = obstacle.x + width / 2;
+        const minZ = obstacle.z - depth / 2;
+        const maxZ = obstacle.z + depth / 2;
 
         let tMin = 0;
         let tMax = 1;

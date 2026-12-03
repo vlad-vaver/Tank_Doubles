@@ -1,10 +1,13 @@
 import { TankState } from "../schemas/TankState";
-import { OBSTACLES } from "../../shared/mapConfig";
+import {
+    OBSTACLES,
+    getObstacleDimensions
+} from "../../shared/mapConfig";
 
 interface Point { x: number; y: number; z: number; }
 
 type Hit = { kind: "ground" | "obstacle"; t: number } |
-    { kind: "tank"; tankId: string; t: number };
+{ kind: "tank"; tankId: string; t: number };
 
 // Пересечение отрезка с прямоугольным объёмом
 function intersectBox(start: Point, end: Point, min: Point, max: Point): number | null {
@@ -48,10 +51,30 @@ export function findShellHit(
     else if (end.y <= 0) consider({ kind: "ground", t: start.y / (start.y - end.y) });
 
     for (const obstacle of OBSTACLES) {
-        const t = intersectBox(start, end,
-            { x: obstacle.x - obstacle.width / 2, y: 0, z: obstacle.z - obstacle.depth / 2 },
-            { x: obstacle.x + obstacle.width / 2, y: obstacle.height, z: obstacle.z + obstacle.depth / 2 });
-        if (t !== null) consider({ kind: "obstacle", t });
+
+        const { width, depth } =
+            getObstacleDimensions(obstacle);
+
+        const elevation = obstacle.y ?? 0;
+
+        const t = intersectBox(
+            start,
+            end,
+            {
+                x: obstacle.x - width / 2,
+                y: elevation,
+                z: obstacle.z - depth / 2
+            },
+            {
+                x: obstacle.x + width / 2,
+                y: elevation + obstacle.height,
+                z: obstacle.z + depth / 2
+            }
+        );
+
+        if (t !== null) {
+            consider({ kind: "obstacle", t });
+        }
     }
 
     tanks.forEach((tank, tankId) => {

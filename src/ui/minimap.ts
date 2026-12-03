@@ -1,4 +1,8 @@
-import { MAP_SIZE, OBSTACLES } from "../../shared/mapConfig";
+import {
+    MAP_SIZE,
+    OBSTACLES,
+    getObstacleDimensions
+} from "../../shared/mapConfig";
 import { TankState, SpottedTank } from "../network/connection";
 
 export function drawMinimap(
@@ -24,11 +28,15 @@ export function drawMinimap(
     ctx.fillStyle = "#777777";
 
     for (const obstacle of OBSTACLES) {
+
+        const { width, depth } =
+            getObstacleDimensions(obstacle);
+
         ctx.fillRect(
-            mapX(obstacle.x - obstacle.width / 2),
-            mapY(obstacle.z + obstacle.depth / 2),
-            obstacle.width * scale,
-            obstacle.depth * scale
+            mapX(obstacle.x - width / 2),
+            mapY(obstacle.z + depth / 2),
+            width * scale,
+            depth * scale
         );
     }
 

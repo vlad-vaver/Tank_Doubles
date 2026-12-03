@@ -2,7 +2,8 @@ import {
     Scene,
     Mesh,
     MeshBuilder,
-    StandardMaterial
+    StandardMaterial,
+    TransformNode
 } from "@babylonjs/core";
 
 import { ObstacleConfig } from "../../shared/mapConfig";
@@ -15,7 +16,7 @@ import { createRuinedBuilding } from "./ruinedBuilding";
 import { createBarrier } from "./barrier";
 
 // Создаём объект окружения по его типу
-export function createBuilding(
+function createBuildingMeshes(
     scene: Scene,
     config: ObstacleConfig,
     defaultMaterial: StandardMaterial
@@ -65,4 +66,47 @@ export function createBuilding(
             return [mesh];
         }
     }
+}
+
+// Создаём объект с учётом поворота
+export function createBuilding(
+    scene: Scene,
+    config: ObstacleConfig,
+    defaultMaterial: StandardMaterial
+): Mesh[] {
+
+    const meshes = createBuildingMeshes(
+        scene,
+        config,
+        defaultMaterial
+    );
+
+    const rotation = config.rotation ?? 0;
+    const elevation = config.y ?? 0;
+
+    if (rotation === 0 && elevation === 0) {
+        return meshes;
+    }
+
+    // Центр вращения объекта
+    const pivot = new TransformNode(
+        `${config.id}_pivot`,
+        scene
+    );
+
+    pivot.position.set(config.x, 0, config.z);
+    pivot.computeWorldMatrix(true);
+
+    // Сохраняем положение мешей относительно центра
+    for (const mesh of meshes) {
+        mesh.setParent(pivot);
+    }
+
+    // Поворачиваем весь объект
+    pivot.rotation.y = rotation * Math.PI / 180;
+
+    // Поднимаем объект над землёй
+    pivot.position.y = elevation;
+
+    return meshes;
 }

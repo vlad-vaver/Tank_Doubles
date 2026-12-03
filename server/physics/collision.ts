@@ -1,5 +1,9 @@
 import { TankState } from "../schemas/TankState";
-import { MAP_SIZE, OBSTACLES } from "../../shared/mapConfig";
+import {
+    MAP_SIZE,
+    OBSTACLES,
+    getObstacleDimensions
+} from "../../shared/mapConfig";
 
 // Прямоугольный коллайдер
 interface Collider {
@@ -74,15 +78,22 @@ export function collidesWithObstacles(tank: TankState): boolean {
         rotation: tank.hullRotation
     };
 
-    return OBSTACLES.some(obstacle =>
-        intersects(tankCollider, {
+    return OBSTACLES.some(obstacle => {
+
+        // Препятствия выше танка не мешают движению
+        if ((obstacle.y ?? 0) >= 2.4) return false;
+
+        const { width, depth } =
+            getObstacleDimensions(obstacle);
+
+        return intersects(tankCollider, {
             x: obstacle.x,
             z: obstacle.z,
-            width: obstacle.width,
-            depth: obstacle.depth,
+            width,
+            depth,
             rotation: 0
-        })
-    );
+        });
+    });
 }
 
 // Проверяем столкновение двух танков
