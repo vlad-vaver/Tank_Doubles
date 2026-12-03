@@ -1,4 +1,5 @@
 import { Client, Room } from "colyseus.js";
+import type { AbilityId } from "../../shared/abilityConfig";
 
 // Состояние танка на клиенте
 export interface TankState {
@@ -12,6 +13,19 @@ export interface TankState {
     hp: number;
 }
 
+// Сетевое состояние отдельной способности
+export interface NetworkAbilityState {
+    cooldownRemaining: number;
+    activeRemaining: number;
+}
+
+// Событие активации способности
+export interface AbilityActivated {
+    abilityId: AbilityId;
+    x: number;
+    z: number;
+}
+
 // Сетевое состояние танка с боевыми параметрами
 export interface NetworkTankState extends TankState {
     reloadRemaining: number;
@@ -20,6 +34,11 @@ export interface NetworkTankState extends TankState {
     reloadAttemptId: number;
     reloadErrors: number;
     hp: number;
+    abilities: Map<string, NetworkAbilityState>;
+    selectedAbility: string;
+    abilityProgress: number;
+    abilityErrors: number;
+    abilityAttemptId: number;
 }
 
 // Состояние снаряда на клиенте
@@ -60,7 +79,8 @@ export async function connectToRoom(
     onBattleResult: (winnerTankId: string, battleFinished: boolean) => void,
     onSpottedTanksUpdated: (tanks: SpottedTank[]) => void,
     onShellHit: (hit: ShellHit) => void,
-    onTankDestroyed: (position: ShellHit) => void
+    onTankDestroyed: (position: ShellHit) => void,
+    onAbilityActivated: (event: AbilityActivated) => void
 ): Promise<Room> {
 
     const room = await client.joinOrCreate<GameState>("tank_room");
@@ -107,6 +127,11 @@ export async function connectToRoom(
         onTankDestroyed(position);
     });
 
+    // Получаем событие активации способности
+    room.onMessage("abilityActivated", (event: AbilityActivated) => {
+        onAbilityActivated(event);
+    });
+    
     room.send("requestRole");
 
     return room;

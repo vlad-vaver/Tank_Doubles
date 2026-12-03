@@ -13,6 +13,7 @@ import { MAP_SIZE, OBSTACLES } from "../shared/mapConfig";
 import { TANK_MAX_HP } from "../shared/combatConfig";
 import { drawMinimap } from "./ui/minimap";
 import { AudioManager } from "./audio/audioManager";
+import { playSonarEffect } from "./effects/sonarEffect";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, {
@@ -350,11 +351,22 @@ connectToRoom(
             audioManager.stop("reload");
             audioManager.play("reload");
         }
+        // Сохраняем серверное состояние танка
         reloadByTank.set(tankId, {
             ...state,
-            hp: state.hp, reloadRemaining: state.reloadRemaining,
-            reloadSequence: state.reloadSequence, reloadProgress: state.reloadProgress,
-            reloadAttemptId: state.reloadAttemptId, reloadErrors: state.reloadErrors
+            hp: state.hp,
+            reloadRemaining: state.reloadRemaining,
+            reloadSequence: state.reloadSequence,
+            reloadProgress: state.reloadProgress,
+            reloadAttemptId: state.reloadAttemptId,
+            reloadErrors: state.reloadErrors,
+
+            // Сохраняем состояния способностей
+            abilities: state.abilities,
+            selectedAbility: state.selectedAbility,
+            abilityProgress: state.abilityProgress,
+            abilityErrors: state.abilityErrors,
+            abilityAttemptId: state.abilityAttemptId
         });
         tankManager.updateState(tankId, state);
         tryInitializePlayer();
@@ -426,7 +438,16 @@ connectToRoom(
             new Vector3(position.x, position.y, position.z),
             0.7
         );
+    },
+    (event) => {
+
+    console.log("Ability activated:", event);
+
+    // Запускаем визуальный эффект способности
+    if (event.abilityId === "sonar") {
+        playSonarEffect(scene, event.x, event.z);
     }
+}
 ).then(room => {
     gameRoom = room;
     room.onLeave(() => {

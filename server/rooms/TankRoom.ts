@@ -18,6 +18,15 @@ import { TANK_SPAWNS } from "../../shared/mapConfig";
 import { canSpot } from "../controllers/spottingController";
 import { SpottedTank } from "../types/SpottedTank";
 import { SPOTTING_DURATION } from "../../shared/spottingConfig";
+import {
+    selectAbility,
+    cancelAbility,
+    processAbilityInput,
+    updateAbilities,
+    resetAbilities
+} from "../controllers/abilityController";
+
+import { ABILITIES, AbilityId } from "../../shared/abilityConfig";
 
 export class TankRoom extends Room<GameState> {
 
@@ -147,6 +156,56 @@ export class TankRoom extends Room<GameState> {
             }
         });
 
+        // Принимаем запрос на выбор способности
+        this.onMessage("selectAbility", (client, input) => {
+
+            const tank = this.getAbilityTank(client);
+            if (!tank || !input) return;
+
+            if (
+                typeof input.abilityId !== "string" ||
+                !Object.prototype.hasOwnProperty.call(
+                    ABILITIES, input.abilityId
+                )
+            ) return;
+
+            selectAbility(tank, input.abilityId as AbilityId);
+        });
+
+        // Принимаем цифры комбинации
+        this.onMessage("abilityInput", (client, input) => {
+
+            const tank = this.getAbilityTank(client);
+            if (!tank || !input) return;
+
+            const abilityId = processAbilityInput(
+                tank,
+                input.key,
+                input.attemptId
+            );
+
+            if (!abilityId) return;
+
+            // Сообщаем всем игрокам об активации
+            this.broadcast("abilityActivated", {
+                abilityId,
+                x: tank.x,
+                z: tank.z
+            });
+
+            console.log(`Ability activated: ${abilityId}`);
+        });
+
+        // Принимаем запрос на отмену комбинации
+        this.onMessage("cancelAbility", (client, input) => {
+
+            const tank = this.getAbilityTank(client);
+            if (!tank || !input || !tank.selectedAbility) return;
+            if (input.attemptId !== tank.abilityAttemptId) return;
+
+            cancelAbility(tank);
+        });
+
         // Принимаем запрос на повторный бой
         this.onMessage("restartBattle", (client) => {
             if (!this.crewMembers.has(client.sessionId)) return;
@@ -164,6 +223,8 @@ export class TankRoom extends Room<GameState> {
             const now = Date.now();
 
             this.state.tanks.forEach((tank, tankId) => {
+                // Обновляем кулдауны и активные эффекты
+                updateAbilities(tank, dt);
                 // Отключаем управление уничтоженным танком
                 if (tank.hp <= 0) {
                     tank.speed = 0;
@@ -230,6 +291,22 @@ export class TankRoom extends Room<GameState> {
         console.log(`Room created: ${this.roomId}`);
     }
 
+    // Проверяем право игрока использовать способности
+    private getAbilityTank(client: Client): TankState | null {
+
+        if (this.state.battleFinished) return null;
+
+        const member = this.crewMembers.get(client.sessionId);
+
+        if (!member || member.role !== "gunner") return null;
+
+        const tank = this.state.tanks.get(member.tankId);
+
+        if (!tank || tank.hp <= 0) return null;
+
+        return tank;
+    }
+
     // Обновляем информацию об обнаруженных противниках
     private updateSpotting(): void {
         const now = Date.now();
@@ -272,15 +349,46 @@ export class TankRoom extends Room<GameState> {
 
             if (!member || member.role !== "driver") continue;
 
-            const spotted = this.spottedTanks.get(member.tankId);
+            const tank = this.state.tanks.get(member.tankId);
+            const sonar = tank?.abilities.get("sonar");
 
-            const enemies = spotted
-                ? Array.from(spotted.entries()).map(([tankId, target]) => ({
-                    tankId,
-                    x: target.x,
-                    z: target.z
-                }))
-                : [];
+            const enemies: { tankId: string; x: number; z: number }[] = [];
+
+            // Проверяем активность сонара
+            const sonarActive =
+                tank !== undefined &&
+                tank.hp > 0 &&
+                sonar !== undefined &&
+                sonar.activeRemaining > 0;
+
+            if (sonarActive) {
+
+                // Передаём актуальные позиции всех живых противников
+                this.state.tanks.forEach((target, targetId) => {
+
+                    if (targetId === member.tankId) return;
+                    if (target.hp <= 0) return;
+
+                    enemies.push({
+                        tankId: targetId,
+                        x: target.x,
+                        z: target.z
+                    });
+                });
+
+            } else {
+
+                // Используем стандартную систему обнаружения
+                const spotted = this.spottedTanks.get(member.tankId);
+
+                spotted?.forEach((target, tankId) => {
+                    enemies.push({
+                        tankId,
+                        x: target.x,
+                        z: target.z
+                    });
+                });
+            }
 
             client.send("spottedTanks", enemies);
         }
@@ -311,6 +419,7 @@ export class TankRoom extends Room<GameState> {
             tank.reloadSequence = "";
             tank.reloadProgress = 0;
             tank.reloadErrors = 0;
+            resetAbilities(tank);
 
             // Сбрасываем команды управления
             const controls = this.tankControls.get(tankId);
@@ -389,6 +498,12 @@ export class TankRoom extends Room<GameState> {
 
                         // Отправляем событие уничтожения танка
                         if (previousHp > 0 && target.hp === 0) {
+                            // Отключаем способности уничтоженного танка
+                            cancelAbility(target);
+
+                            target.abilities.forEach(ability => {
+                                ability.activeRemaining = 0;
+                            });
                             this.broadcast("tankDestroyed", {
                                 x: target.x,
                                 y: 1,
@@ -488,6 +603,12 @@ export class TankRoom extends Room<GameState> {
 
                 if (member.role === "gunner") {
                     controls.gunnerInput = null;
+
+                    const tank = this.state.tanks.get(member.tankId);
+
+                    if (tank) {
+                        cancelAbility(tank);
+                    }
                 }
             }
         }

@@ -7,6 +7,8 @@ import { setupGunnerController } from "./gunnerController";
 import { createDriverCamera } from "../cameras/driverCamera";
 import { createGunnerCamera } from "../cameras/gunnerCamera";
 import { createSniperCamera } from "../cameras/sniperCamera";
+import { setupAbilityController } from "./abilityController";
+import { setupAbilityUI } from "../ui/abilityUI";
 
 // Подключаем управление и интерфейс к своему танку
 export function setupPlayerController(
@@ -39,6 +41,22 @@ export function setupPlayerController(
         input => send("gunnerInput", input),
         () => send("shoot", {})
     );
+
+    // Подключаем управление способностями наводчика
+    if (role === "gunner") {
+
+        setupAbilityController(
+            isConnected,
+            send,
+            getReloadState
+        );
+
+        setupAbilityUI(
+            scene,
+            isConnected,
+            getReloadState
+        );
+    }
 
     // Захватываем курсор в режиме наводчика
     canvas.addEventListener("click", () => {
