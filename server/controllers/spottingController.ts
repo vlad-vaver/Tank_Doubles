@@ -4,11 +4,14 @@ import {
     SPOTTING_RANGE,
     SPOTTING_ANGLE
 } from "../../shared/spottingConfig";
+import { SmokeState } from "../schemas/SmokeState";
+import { MapSchema } from "@colyseus/schema";
 
 // Проверяем возможность обнаружения противника
 export function canSpot(
     observer: TankState,
-    target: TankState
+    target: TankState,
+    smokeZones: MapSchema<SmokeState>
 ): boolean {
     if (observer.hp <= 0 || target.hp <= 0) return false;
 
@@ -29,6 +32,35 @@ export function canSpot(
     );
 
     if (Math.abs(angle) > SPOTTING_ANGLE / 2) return false;
+
+    // Проверяем пересечение линии обзора с дымовыми зонами
+    const segmentLengthSquared = dx * dx + dz * dz;
+
+    for (const zone of smokeZones.values()) {
+
+        if (zone.remainingTime <= 0) continue;
+
+        // Находим ближайшую к центру дыма точку линии обзора
+        const t = segmentLengthSquared > 0
+            ? Math.max(0, Math.min(1,
+                (
+                    (zone.x - observer.x) * dx +
+                    (zone.z - observer.z) * dz
+                ) / segmentLengthSquared
+            ))
+            : 0;
+
+        const closestX = observer.x + dx * t;
+        const closestZ = observer.z + dz * t;
+
+        const distanceToSmoke = Math.hypot(
+            closestX - zone.x,
+            closestZ - zone.z
+        );
+
+        // Дым блокирует обнаружение
+        if (distanceToSmoke <= zone.radius) return false;
+    }
 
     // Проверяем наличие зданий между танками
     for (const obstacle of OBSTACLES) {

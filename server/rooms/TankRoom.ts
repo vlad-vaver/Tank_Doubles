@@ -25,8 +25,11 @@ import {
     updateAbilities,
     resetAbilities
 } from "../controllers/abilityController";
-
 import { ABILITIES, AbilityId } from "../../shared/abilityConfig";
+import {
+    createSmokeZone,
+    updateSmokeZones
+} from "../controllers/smokeController";
 
 export class TankRoom extends Room<GameState> {
 
@@ -36,6 +39,8 @@ export class TankRoom extends Room<GameState> {
     private shellRuntime = new Map<string, ShellRuntime>();
     private spottedTanks = new Map<string, Map<string, SpottedTank>>();
     private nextShellId = 0;
+
+    private nextSmokeId = 0;
 
 
     onCreate() {
@@ -186,6 +191,17 @@ export class TankRoom extends Room<GameState> {
 
             if (!abilityId) return;
 
+            // Создаём дымовую зону при активации способности
+            if (abilityId === "smoke") {
+
+                const smokeId = String(++this.nextSmokeId);
+
+                this.state.smokeZones.set(
+                    smokeId,
+                    createSmokeZone(tank.x, tank.z)
+                );
+            }
+
             // Сообщаем всем игрокам об активации
             this.broadcast("abilityActivated", {
                 abilityId,
@@ -282,6 +298,7 @@ export class TankRoom extends Room<GameState> {
             });
 
             this.updateShells(dt);
+            updateSmokeZones(this.state.smokeZones, dt);
             this.updateSpotting();
             this.sendSpottedTanks();
             this.checkBattleResult();
@@ -324,7 +341,7 @@ export class TankRoom extends Room<GameState> {
             this.state.tanks.forEach((target, targetId) => {
                 if (observerId === targetId) return;
 
-                if (canSpot(observer, target)) {
+                if (canSpot(observer, target, this.state.smokeZones)) {
                     visibleTanks.set(targetId, {
                         x: target.x,
                         z: target.z,
@@ -396,6 +413,7 @@ export class TankRoom extends Room<GameState> {
 
     // Перезапускаем бой с сохранением экипажей
     private restartBattle(): void {
+        this.state.smokeZones.clear();
         this.spottedTanks.clear();
         this.sendSpottedTanks();
         this.state.shells.clear();

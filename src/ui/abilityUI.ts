@@ -31,7 +31,7 @@ export function setupAbilityUI(
         card.className = "abilityCard";
 
         card.innerHTML = `
-            <div class="abilityIcon">◎</div>
+            <div class="abilityIcon">${id === "smoke" ? "☁︎" : "◎"}</div>
             <div class="abilityInfo">
                 <div class="abilityName">${config.name}</div>
                 <div class="abilityStatus"></div>

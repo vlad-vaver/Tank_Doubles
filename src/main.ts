@@ -14,6 +14,11 @@ import { TANK_MAX_HP } from "../shared/combatConfig";
 import { drawMinimap } from "./ui/minimap";
 import { AudioManager } from "./audio/audioManager";
 import { playSonarEffect } from "./effects/sonarEffect";
+import {
+    createSmokeEffect,
+    updateSmokeOpacity
+} from "./effects/smokeEffect";
+import { ParticleSystem } from "@babylonjs/core";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, {
@@ -124,6 +129,8 @@ window.addEventListener("pointerdown", () => {
     Engine.audioEngine?.unlock();
 }, { once: true });
 const shellManager = new ShellManager(scene);
+// Активные визуальные эффекты дыма
+const smokeEffects = new Map<string, ParticleSystem>();
 // Храним серверное состояние перезарядки
 const reloadByTank = new Map<string, NetworkTankState>();
 let playerRole = "";
@@ -440,24 +447,51 @@ connectToRoom(
         );
     },
     (event) => {
+        console.log("Ability activated:", event);
 
-    console.log("Ability activated:", event);
+        if (event.abilityId === "sonar") {
+            playSonarEffect(scene, event.x, event.z);
+        }
+    },
+    (zones) => {
 
-    // Запускаем визуальный эффект способности
-    if (event.abilityId === "sonar") {
-        playSonarEffect(scene, event.x, event.z);
+        // Создаём и обновляем эффекты дымовых зон
+        zones.forEach((zone, id) => {
+
+            let effect = smokeEffects.get(id);
+
+            if (!effect) {
+                effect = createSmokeEffect(scene, zone.x, zone.z);
+                smokeEffects.set(id, effect);
+            }
+
+            // Обновляем прозрачность дыма
+            updateSmokeOpacity(effect, zone.remainingTime);
+        });
+
+        // Удаляем завершившиеся дымовые зоны
+        for (const [id, effect] of smokeEffects) {
+
+            if (zones.has(id)) continue;
+
+            effect.dispose();
+            smokeEffects.delete(id);
+        }
     }
-}
-).then(room => {
+).then((room) => {
     gameRoom = room;
     room.onLeave(() => {
         gameRoom = null;
         reloadByTank.clear();
         spottedTanks = [];
         shellManager.removeInactive(new Set<string>());
+        smokeEffects.forEach(effect => effect.dispose());
+        smokeEffects.clear();
         playerRole = "";
         playerTankId = "";
         document.exitPointerLock();
     });
     tryInitializePlayer();
 }).catch(error => console.error("Connection failed:", error));
+
+

@@ -61,12 +61,20 @@ export interface SpottedTank {
     z: number;
 }
 
+export interface SmokeState {
+    x: number;
+    z: number;
+    radius: number;
+    remainingTime: number;
+}
+
 // Состояние игрового матча
 interface GameState {
     tanks: Map<string, NetworkTankState>;
     shells: Map<string, ShellState>;
     battleFinished: boolean;
     winnerTankId: string;
+    smokeZones: Map<string, SmokeState>;
 }
 
 const client = new Client(`ws://${window.location.hostname}:2567`);
@@ -80,7 +88,8 @@ export async function connectToRoom(
     onSpottedTanksUpdated: (tanks: SpottedTank[]) => void,
     onShellHit: (hit: ShellHit) => void,
     onTankDestroyed: (position: ShellHit) => void,
-    onAbilityActivated: (event: AbilityActivated) => void
+    onAbilityActivated: (event: AbilityActivated) => void,
+    onSmokeZonesUpdated: (zones: Map<string, SmokeState>) => void
 ): Promise<Room> {
 
     const room = await client.joinOrCreate<GameState>("tank_room");
@@ -108,6 +117,8 @@ export async function connectToRoom(
 
         // Передаём актуальный список снарядов
         onShellsUpdated(state.shells);
+        // Передаём актуальные дымовые зоны
+        onSmokeZonesUpdated(state.smokeZones);
         // Передаём результат завершённого боя
         onBattleResult(state.winnerTankId, state.battleFinished);
     });
@@ -131,7 +142,7 @@ export async function connectToRoom(
     room.onMessage("abilityActivated", (event: AbilityActivated) => {
         onAbilityActivated(event);
     });
-    
+
     room.send("requestRole");
 
     return room;
