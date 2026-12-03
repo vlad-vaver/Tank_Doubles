@@ -1,4 +1,4 @@
-import { Scene } from "@babylonjs/core";
+import { Scene, ShadowGenerator } from "@babylonjs/core";
 import { Tank, createTank } from "./tank";
 import { TankState } from "../network/connection";
 import { Color3, StandardMaterial } from "@babylonjs/core";
@@ -12,7 +12,10 @@ export class TankManager {
 
     private tanks = new Map<string, ManagedTank>();
 
-    constructor(private scene: Scene) { }
+    constructor(
+        private scene: Scene,
+        private shadowGenerator: ShadowGenerator
+    ) { }
 
     // Создаём или обновляем танк
     updateState(tankId: string, state: TankState): void {
@@ -22,6 +25,11 @@ export class TankManager {
         if (!tank) {
 
             const model = createTank(this.scene);
+            // Подключаем все части танка к системе теней
+            for (const mesh of model.root.getChildMeshes()) {
+                this.shadowGenerator.addShadowCaster(mesh, false);
+                mesh.receiveShadows = true;
+            }
 
             model.root.name = tankId;
 

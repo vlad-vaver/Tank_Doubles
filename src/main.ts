@@ -1,7 +1,7 @@
 import {
     Engine, Scene, Color4, FreeCamera, Vector3, MeshBuilder,
     HemisphericLight, StandardMaterial, Color3, DirectionalLight,
-    AudioEngine
+    AudioEngine, ShadowGenerator
 } from "@babylonjs/core";
 import "./style.css";
 import { connectToRoom, SpottedTank, NetworkTankState } from "./network/connection";
@@ -92,6 +92,22 @@ const sun = new DirectionalLight(
 
 sun.intensity = 0.7;
 
+// Границы глубины карты теней
+sun.shadowMinZ = -200;
+sun.shadowMaxZ = 200;
+
+// Настраиваем динамические тени
+const shadowGenerator = new ShadowGenerator(2048, sun);
+
+shadowGenerator.usePercentageCloserFiltering = true;
+shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+
+shadowGenerator.bias = 0.001;
+shadowGenerator.normalBias = 0.1;
+
+// Земля принимает тени
+ground.receiveShadows = true;
+
 // Общий материал препятствий
 const obstacleMaterial = new StandardMaterial(
     "obstacleMaterial",
@@ -120,9 +136,13 @@ for (const config of OBSTACLES) {
     );
 
     obstacle.material = obstacleMaterial;
+
+    // Здания отбрасывают и принимают тени
+    shadowGenerator.addShadowCaster(obstacle);
+    obstacle.receiveShadows = true;
 }
 
-const tankManager = new TankManager(scene);
+const tankManager = new TankManager(scene, shadowGenerator);
 const audioManager = new AudioManager(scene);
 // Разблокируем аудио после первого клика
 window.addEventListener("pointerdown", () => {
