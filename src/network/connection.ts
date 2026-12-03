@@ -68,6 +68,10 @@ export interface SmokeState {
     remainingTime: number;
 }
 
+export interface ShotFired {
+    tankId: string;
+}
+
 // Состояние игрового матча
 interface GameState {
     tanks: Map<string, NetworkTankState>;
@@ -89,7 +93,8 @@ export async function connectToRoom(
     onShellHit: (hit: ShellHit) => void,
     onTankDestroyed: (position: ShellHit) => void,
     onAbilityActivated: (event: AbilityActivated) => void,
-    onSmokeZonesUpdated: (zones: Map<string, SmokeState>) => void
+    onSmokeZonesUpdated: (zones: Map<string, SmokeState>) => void,
+    onShotFired: (event: ShotFired) => void
 ): Promise<Room> {
 
     const room = await client.joinOrCreate<GameState>("tank_room");
@@ -141,6 +146,11 @@ export async function connectToRoom(
     // Получаем событие активации способности
     room.onMessage("abilityActivated", (event: AbilityActivated) => {
         onAbilityActivated(event);
+    });
+
+    // Получаем подтверждение выстрела
+    room.onMessage("shotFired", (event: ShotFired) => {
+        onShotFired(event);
     });
 
     room.send("requestRole");

@@ -19,6 +19,7 @@ import {
     updateSmokeOpacity
 } from "./effects/smokeEffect";
 import { ParticleSystem } from "@babylonjs/core";
+import { playMuzzleFlash } from "./effects/muzzleFlashEffect";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, {
@@ -497,7 +498,17 @@ connectToRoom(
             effect.dispose();
             smokeEffects.delete(id);
         }
+    },
+
+    (event) => {
+
+        const tank = tankManager.getTank(event.tankId);
+
+        if (tank) {
+            playMuzzleFlash(scene, tank);
+        }
     }
+
 ).then((room) => {
     gameRoom = room;
     room.onLeave(() => {

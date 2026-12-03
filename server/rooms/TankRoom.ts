@@ -134,6 +134,10 @@ export class TankRoom extends Room<GameState> {
             const shellId = String(++this.nextShellId);
             this.state.shells.set(shellId, createShell(tank, member.tankId));
             this.shellRuntime.set(shellId, { lifetime: SHELL_LIFETIME });
+            // Сообщаем всем игрокам о выстреле
+            this.broadcast("shotFired", {
+                tankId: member.tankId
+            });
         });
 
         // Проверяем нажатия водителя при перезарядке
