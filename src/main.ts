@@ -20,6 +20,7 @@ import {
 } from "./effects/smokeEffect";
 import { ParticleSystem } from "@babylonjs/core";
 import { playMuzzleFlash } from "./effects/muzzleFlashEffect";
+import { createBuilding } from "./environment/buildingFactory";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, {
@@ -117,30 +118,20 @@ const obstacleMaterial = new StandardMaterial(
 
 obstacleMaterial.diffuseColor = new Color3(0.6, 0.6, 0.6);
 
-// Создаём препятствия из конфигурации карты
+// Создаём объекты окружения
 for (const config of OBSTACLES) {
 
-    const obstacle = MeshBuilder.CreateBox(
-        config.id,
-        {
-            width: config.width,
-            height: config.height,
-            depth: config.depth
-        },
-        scene
+    const meshes = createBuilding(
+        scene,
+        config,
+        obstacleMaterial
     );
 
-    obstacle.position = new Vector3(
-        config.x,
-        config.height / 2,
-        config.z
-    );
+    for (const mesh of meshes) {
 
-    obstacle.material = obstacleMaterial;
-
-    // Здания отбрасывают и принимают тени
-    shadowGenerator.addShadowCaster(obstacle);
-    obstacle.receiveShadows = true;
+        shadowGenerator.addShadowCaster(mesh);
+        mesh.receiveShadows = true;
+    }
 }
 
 const tankManager = new TankManager(scene, shadowGenerator);

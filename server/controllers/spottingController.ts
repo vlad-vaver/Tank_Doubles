@@ -2,7 +2,8 @@ import { TankState } from "../schemas/TankState";
 import { OBSTACLES } from "../../shared/mapConfig";
 import {
     SPOTTING_RANGE,
-    SPOTTING_ANGLE
+    SPOTTING_ANGLE,
+    SPOTTING_HEIGHT
 } from "../../shared/spottingConfig";
 import { SmokeState } from "../schemas/SmokeState";
 import { MapSchema } from "@colyseus/schema";
@@ -64,6 +65,8 @@ export function canSpot(
 
     // Проверяем наличие зданий между танками
     for (const obstacle of OBSTACLES) {
+        // Низкие препятствия не блокируют обзор
+        if (obstacle.height < SPOTTING_HEIGHT) continue;
         const minX = obstacle.x - obstacle.width / 2;
         const maxX = obstacle.x + obstacle.width / 2;
         const minZ = obstacle.z - obstacle.depth / 2;
