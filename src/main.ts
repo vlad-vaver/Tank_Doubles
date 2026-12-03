@@ -1,6 +1,5 @@
 import {
-    Engine, Scene, Color4, FreeCamera, Vector3, MeshBuilder,
-    HemisphericLight, StandardMaterial, Color3, DirectionalLight,
+    Engine, Scene, Color4, FreeCamera, Vector3, HemisphericLight, StandardMaterial, Color3, DirectionalLight,
     AudioEngine, ShadowGenerator
 } from "@babylonjs/core";
 import "./style.css";
@@ -9,7 +8,7 @@ import { ShellManager } from "./entities/shellManager";
 import { TankManager } from "./entities/tankManager";
 import { setupPlayerController } from "./controllers/playerController";
 import { Room } from "colyseus.js";
-import { MAP_SIZE, OBSTACLES } from "../shared/mapConfig";
+import { OBSTACLES } from "../shared/mapConfig";
 import { TANK_MAX_HP } from "../shared/combatConfig";
 import { drawMinimap } from "./ui/minimap";
 import { AudioManager } from "./audio/audioManager";
@@ -21,6 +20,9 @@ import {
 import { ParticleSystem } from "@babylonjs/core";
 import { playMuzzleFlash } from "./effects/muzzleFlashEffect";
 import { createBuilding } from "./environment/buildingFactory";
+import { createTerrain } from "./environment/terrain";
+import { createMapBoundary } from "./environment/mapBoundary";
+import { createSky } from "./environment/sky";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, {
@@ -28,6 +30,17 @@ const engine = new Engine(canvas, true, {
 });
 const scene = new Scene(engine);
 scene.clearColor = new Color4(0.65, 0.75, 0.85, 1);
+
+// Создаём небосвод
+createSky(scene);
+
+// Атмосферная дымка
+scene.fogMode = Scene.FOGMODE_LINEAR;
+
+scene.fogColor = new Color3(0.78, 0.84, 0.88);
+
+scene.fogStart = 100;
+scene.fogEnd = 300;
 
 // Камера до получения своего танка
 const camera = new FreeCamera("waitingCamera", new Vector3(0, 30, -40), scene);
@@ -45,54 +58,23 @@ const light = new HemisphericLight(
     scene
 );
 
-light.intensity = 0.8;
+light.intensity = 0.85;
+light.diffuse = new Color3(0.82, 0.89, 1.0);
+light.groundColor = new Color3(0.65, 0.62, 0.57);
+light.specular = Color3.Black();
 
-// Создаём поверхность карты размером 200 × 200 метров
-const ground = MeshBuilder.CreateGround(
-    "ground",
-    { width: MAP_SIZE, height: MAP_SIZE },
-    scene
-);
-
-// Задаём материал поверхности
-const groundMaterial = new StandardMaterial("groundMaterial", scene);
-groundMaterial.diffuseColor = new Color3(0.35, 0.4, 0.35);
-groundMaterial.specularColor = Color3.Black();
-
-ground.material = groundMaterial;
-
-// Отладочная сетка на поверхности карты
-const gridLines: Vector3[][] = [];
-
-for (let i = -100; i <= 100; i += 5) {
-    gridLines.push([
-        new Vector3(i, 0.02, -100),
-        new Vector3(i, 0.02, 100)
-    ]);
-
-    gridLines.push([
-        new Vector3(-100, 0.02, i),
-        new Vector3(100, 0.02, i)
-    ]);
-}
-
-const grid = MeshBuilder.CreateLineSystem(
-    "debugGrid",
-    { lines: gridLines },
-    scene
-);
-
-grid.color = new Color3(0.65, 0.65, 0.65);
-grid.isPickable = false;
+// Создаём террейн
+createTerrain(scene);
 
 // Создаём направленный солнечный свет
 const sun = new DirectionalLight(
     "sun",
-    new Vector3(-1, -2, 1),
+    new Vector3(-1, -1.3, 0.7),
     scene
 );
 
-sun.intensity = 0.7;
+sun.intensity = 1.05;
+sun.diffuse = new Color3(1.0, 0.92, 0.78);
 
 // Границы глубины карты теней
 sun.shadowMinZ = -200;
@@ -107,8 +89,12 @@ shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
 shadowGenerator.bias = 0.001;
 shadowGenerator.normalBias = 0.1;
 
-// Земля принимает тени
-ground.receiveShadows = true;
+// Ограждение игровой зоны
+const boundaryMeshes = createMapBoundary(scene);
+
+for (const mesh of boundaryMeshes) {
+    shadowGenerator.addShadowCaster(mesh);
+}
 
 // Общий материал препятствий
 const obstacleMaterial = new StandardMaterial(
