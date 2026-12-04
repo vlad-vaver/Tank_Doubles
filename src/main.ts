@@ -3,7 +3,13 @@ import {
     AudioEngine, ShadowGenerator
 } from "@babylonjs/core";
 import "./style.css";
-import { connectToRoom, SpottedTank, NetworkTankState } from "./network/connection";
+import {
+    connectToRoom,
+    getAvailableRooms,
+    SpottedTank,
+    NetworkTankState,
+    RoomConnectionOptions
+} from "./network/connection";
 import { ShellManager } from "./entities/shellManager";
 import { TankManager } from "./entities/tankManager";
 import { setupPlayerController } from "./controllers/playerController";
@@ -23,6 +29,11 @@ import { createBuilding } from "./environment/buildingFactory";
 import { createTerrain } from "./environment/terrain";
 import { createMapBoundary } from "./environment/mapBoundary";
 import { createSky } from "./environment/sky";
+import {
+    updateCrewLobby,
+    setCrewLobbyVisible,
+    setupCrewLobby
+} from "./ui/crewLobby";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, {
@@ -136,6 +147,7 @@ let playerTankId = "";
 let gameRoom: Room | null = null;
 let playerInitialized = false;
 let battleFinished = false;
+let battleStarted = false;
 let spottedTanks: SpottedTank[] = [];
 const minimap = document.getElementById("minimap") as HTMLCanvasElement;
 
@@ -316,7 +328,8 @@ scene.onBeforeRenderObservable.add(() => {
 
 // Ждём роль, идентификатор, модель и подключение
 function tryInitializePlayer(): void {
-    if (playerInitialized || !gameRoom || !playerTankId) return;
+    if (!battleStarted || playerInitialized ||
+        !gameRoom || !playerTankId) return;
     if (playerRole !== "driver" && playerRole !== "gunner") return;
 
     const tank = tankManager.getTank(playerTankId);
@@ -334,172 +347,390 @@ function tryInitializePlayer(): void {
 engine.runRenderLoop(() => scene.render());
 window.addEventListener("resize", () => engine.resize());
 
-connectToRoom(
-    (role) => {
-        playerRole = role;
-        tryInitializePlayer();
-    },
-    (state, tankId) => {
-        // Воспроизводим звук завершения перезарядки
-        const previousState = reloadByTank.get(tankId);
+// Элементы главного меню
+const mainMenu = document.getElementById("mainMenu")!;
+const loginForm = document.getElementById("loginForm")!;
+const playerNameInput = document.getElementById(
+    "playerName"
+) as HTMLInputElement;
 
-        if (
-            playerInitialized &&
-            gameRoom &&
-            !battleFinished &&
-            tankId === playerTankId &&
-            state.hp > 0 &&
-            previousState &&
-            previousState.reloadRemaining > 0 &&
-            state.reloadRemaining === 0
-        ) {
-            audioManager.stop("reload");
-            audioManager.play("reload");
-        }
-        // Сохраняем серверное состояние танка
-        reloadByTank.set(tankId, {
-            ...state,
-            hp: state.hp,
-            reloadRemaining: state.reloadRemaining,
-            reloadSequence: state.reloadSequence,
-            reloadProgress: state.reloadProgress,
-            reloadAttemptId: state.reloadAttemptId,
-            reloadErrors: state.reloadErrors,
+const loginButton = document.getElementById(
+    "loginButton"
+) as HTMLButtonElement;
 
-            // Сохраняем состояния способностей
-            abilities: state.abilities,
-            selectedAbility: state.selectedAbility,
-            abilityProgress: state.abilityProgress,
-            abilityErrors: state.abilityErrors,
-            abilityAttemptId: state.abilityAttemptId
+const loginStatus = document.getElementById("loginStatus")!;
+
+// Элементы лобби
+const roomLobby = document.getElementById("roomLobby")!;
+const roomList = document.getElementById("roomList")!;
+const lobbyStatus = document.getElementById("lobbyStatus")!;
+// Элементы создания комнаты
+const createRoomForm = document.getElementById("createRoomForm")!;
+
+const roomNameInput = document.getElementById(
+    "roomNameInput"
+) as HTMLInputElement;
+
+const createRoomButton = document.getElementById(
+    "createRoomButton"
+) as HTMLButtonElement;
+
+let isJoiningRoom = false;
+
+// Отправляем серверу выбранное место
+setupCrewLobby(
+    (tankId, role) => {
+
+        if (!gameRoom) return;
+
+        gameRoom.send("selectCrewSlot", {
+            tankId,
+            role
         });
-        tankManager.updateState(tankId, state);
-        tryInitializePlayer();
     },
-    (tankId) => {
-        playerTankId = tankId;
-        tryInitializePlayer();
-    },
-    (shells) => {
-        // Синхронизируем модели снарядов с сервером
-        const activeIds = new Set<string>();
-        shells.forEach((state, shellId) => {
-            activeIds.add(shellId);
-            shellManager.updateState(shellId, state, playerTankId);
+    (isReady) => {
+
+        if (!gameRoom) return;
+
+        gameRoom.send("setReady", {
+            isReady
         });
-        shellManager.removeInactive(activeIds);
     },
-    (winnerTankId, isBattleFinished) => {
-        // Восстанавливаем управление при повторном бое
-        if (!isBattleFinished) {
-            if (battleFinished) {
-                battleFinished = false;
-                tankManager.snapToState();
+    () => {
 
-                document.getElementById("battleResult")!
-                    .style.display = "none";
-            }
+        if (!gameRoom) return;
 
-            return;
-        }
-
-        if (battleFinished) return;
-
-        battleFinished = true;
-
-        // Освобождаем курсор
-        document.exitPointerLock();
-
-        const result = document.getElementById("battleResult")!;
-        const title = document.getElementById("battleResultTitle")!;
-        const text = document.getElementById("battleResultText")!;
-
-        // Определяем результат для своего экипажа
-        if (!winnerTankId) {
-            title.textContent = "НИЧЬЯ";
-            title.style.color = "#cccccc";
-            text.textContent = "Оба танка уничтожены";
-        } else if (winnerTankId === playerTankId) {
-            title.textContent = "ПОБЕДА";
-            title.style.color = "#80ff80";
-            text.textContent = "Танк противника уничтожен";
-        } else {
-            title.textContent = "ПОРАЖЕНИЕ";
-            title.style.color = "#ff5555";
-            text.textContent = "Ваш танк уничтожен";
-        }
-
-        result.style.display = "flex";
-    },
-    (tanks) => {
-        spottedTanks = tanks;
-    },
-    (hit) => {
-        shellManager.playHit(hit.x, hit.y, hit.z);
-    },
-    (position) => {
-        audioManager.playSpatial(
-            "destruction",
-            new Vector3(position.x, position.y, position.z),
-            0.7
-        );
-    },
-    (event) => {
-        console.log("Ability activated:", event);
-
-        if (event.abilityId === "sonar") {
-            playSonarEffect(scene, event.x, event.z);
-        }
-    },
-    (zones) => {
-
-        // Создаём и обновляем эффекты дымовых зон
-        zones.forEach((zone, id) => {
-
-            let effect = smokeEffects.get(id);
-
-            if (!effect) {
-                effect = createSmokeEffect(scene, zone.x, zone.z);
-                smokeEffects.set(id, effect);
-            }
-
-            // Обновляем прозрачность дыма
-            updateSmokeOpacity(effect, zone.remainingTime);
-        });
-
-        // Удаляем завершившиеся дымовые зоны
-        for (const [id, effect] of smokeEffects) {
-
-            if (zones.has(id)) continue;
-
-            effect.dispose();
-            smokeEffects.delete(id);
-        }
-    },
-
-    (event) => {
-
-        const tank = tankManager.getTank(event.tankId);
-
-        if (tank) {
-            playMuzzleFlash(scene, tank);
-        }
+        gameRoom.send("startBattle");
     }
+);
 
-).then((room) => {
-    gameRoom = room;
-    room.onLeave(() => {
-        gameRoom = null;
-        reloadByTank.clear();
-        spottedTanks = [];
-        shellManager.removeInactive(new Set<string>());
-        smokeEffects.forEach(effect => effect.dispose());
-        smokeEffects.clear();
-        playerRole = "";
-        playerTankId = "";
-        document.exitPointerLock();
+// Создаём комнату после отправки формы
+createRoomForm.addEventListener("submit", (event) => {
+
+    event.preventDefault();
+
+    const playerName = playerNameInput.value.trim();
+    const roomName = roomNameInput.value.trim();
+
+    if (!playerName || !roomName || isJoiningRoom || gameRoom) return;
+
+    joinBattle(playerName, {
+        mode: "create",
+        roomName
     });
-    tryInitializePlayer();
-}).catch(error => console.error("Connection failed:", error));
+});
+const lobbyPlayerName = document.getElementById("lobbyPlayerName")!;
 
+let isRefreshingRooms = false;
 
+// Обновляем список игровых комнат
+async function refreshRoomList(): Promise<void> {
+
+    if (roomLobby.hidden || isRefreshingRooms || isJoiningRoom) return;
+
+    isRefreshingRooms = true;
+
+    try {
+
+        const rooms = await getAvailableRooms();
+
+        if (roomLobby.hidden || isJoiningRoom) return;
+
+        roomList.replaceChildren();
+
+        for (const room of rooms) {
+
+            const row = document.createElement("div");
+            row.className = "roomRow";
+
+            const name = document.createElement("div");
+            name.className = "roomName";
+            name.textContent =
+                room.metadata?.roomName || `Комната ${room.roomId}`;
+
+            const players = document.createElement("div");
+            players.className = "roomPlayers";
+            players.textContent = `${room.clients} / ${room.maxClients}`;
+
+            // Кнопка подключения к комнате
+            const joinButton = document.createElement("button");
+
+            joinButton.className = "joinRoomButton";
+            joinButton.textContent = "Войти";
+            joinButton.disabled = room.clients >= room.maxClients;
+
+            joinButton.addEventListener("click", () => {
+
+                const playerName = playerNameInput.value.trim();
+
+                if (!playerName || isJoiningRoom || gameRoom) return;
+
+                joinBattle(playerName, {
+                    mode: "join",
+                    roomId: room.roomId
+                });
+            });
+
+            row.append(name, players, joinButton);
+            roomList.appendChild(row);
+        }
+
+        lobbyStatus.textContent = rooms.length > 0
+            ? `Доступных комнат: ${rooms.length}`
+            : "Нет доступных комнат";
+
+    } catch (error) {
+
+        console.error("Room list error:", error);
+
+        lobbyStatus.textContent = "Сервер недоступен";
+
+    } finally {
+
+        isRefreshingRooms = false;
+    }
+}
+
+// Автоматически обновляем список комнат
+window.setInterval(() => {
+    void refreshRoomList();
+}, 3000);
+
+// Подключаемся после ввода имени
+loginForm.addEventListener("submit", (event) => {
+
+    event.preventDefault();
+
+    const playerName = playerNameInput.value.trim();
+
+    if (!playerName || loginButton.disabled) return;
+
+    // Открываем лобби
+    lobbyPlayerName.textContent = `Игрок: ${playerName}`;
+
+    mainMenu.hidden = true;
+    roomLobby.hidden = false;
+
+    lobbyStatus.textContent = "Получение списка комнат...";
+
+    void refreshRoomList();
+});
+
+// Подключение к игровому бою
+function joinBattle(
+    playerName: string,
+    options: RoomConnectionOptions
+): void {
+
+    if (isJoiningRoom || gameRoom) return;
+
+    isJoiningRoom = true;
+    createRoomButton.disabled = true;
+    roomNameInput.disabled = true;
+
+    lobbyStatus.textContent = options.mode === "create"
+        ? "Создание комнаты..."
+        : "Подключение к комнате...";
+
+    connectToRoom(
+        playerName,
+        options,
+        (state, tankId) => {
+            // Воспроизводим звук завершения перезарядки
+            const previousState = reloadByTank.get(tankId);
+
+            if (
+                playerInitialized &&
+                gameRoom &&
+                !battleFinished &&
+                tankId === playerTankId &&
+                state.hp > 0 &&
+                previousState &&
+                previousState.reloadRemaining > 0 &&
+                state.reloadRemaining === 0
+            ) {
+                audioManager.stop("reload");
+                audioManager.play("reload");
+            }
+            // Сохраняем серверное состояние танка
+            reloadByTank.set(tankId, {
+                ...state,
+                hp: state.hp,
+                reloadRemaining: state.reloadRemaining,
+                reloadSequence: state.reloadSequence,
+                reloadProgress: state.reloadProgress,
+                reloadAttemptId: state.reloadAttemptId,
+                reloadErrors: state.reloadErrors,
+
+                // Сохраняем состояния способностей
+                abilities: state.abilities,
+                selectedAbility: state.selectedAbility,
+                abilityProgress: state.abilityProgress,
+                abilityErrors: state.abilityErrors,
+                abilityAttemptId: state.abilityAttemptId
+            });
+            tankManager.updateState(tankId, state);
+            tryInitializePlayer();
+        },
+        (shells) => {
+            // Синхронизируем модели снарядов с сервером
+            const activeIds = new Set<string>();
+            shells.forEach((state, shellId) => {
+                activeIds.add(shellId);
+                shellManager.updateState(shellId, state, playerTankId);
+            });
+            shellManager.removeInactive(activeIds);
+        },
+        (winnerTankId, isBattleFinished) => {
+            // Восстанавливаем управление при повторном бое
+            if (!isBattleFinished) {
+                if (battleFinished) {
+                    battleFinished = false;
+                    tankManager.snapToState();
+
+                    document.getElementById("battleResult")!
+                        .style.display = "none";
+                }
+
+                return;
+            }
+
+            if (battleFinished) return;
+
+            battleFinished = true;
+
+            // Освобождаем курсор
+            document.exitPointerLock();
+
+            const result = document.getElementById("battleResult")!;
+            const title = document.getElementById("battleResultTitle")!;
+            const text = document.getElementById("battleResultText")!;
+
+            // Определяем результат для своего экипажа
+            if (!winnerTankId) {
+                title.textContent = "НИЧЬЯ";
+                title.style.color = "#cccccc";
+                text.textContent = "Оба танка уничтожены";
+            } else if (winnerTankId === playerTankId) {
+                title.textContent = "ПОБЕДА";
+                title.style.color = "#80ff80";
+                text.textContent = "Танк противника уничтожен";
+            } else {
+                title.textContent = "ПОРАЖЕНИЕ";
+                title.style.color = "#ff5555";
+                text.textContent = "Ваш танк уничтожен";
+            }
+
+            result.style.display = "flex";
+        },
+        (tanks) => {
+            spottedTanks = tanks;
+        },
+        (hit) => {
+            shellManager.playHit(hit.x, hit.y, hit.z);
+        },
+        (position) => {
+            audioManager.playSpatial(
+                "destruction",
+                new Vector3(position.x, position.y, position.z),
+                0.7
+            );
+        },
+        (event) => {
+            console.log("Ability activated:", event);
+
+            if (event.abilityId === "sonar") {
+                playSonarEffect(scene, event.x, event.z);
+            }
+        },
+        (zones) => {
+
+            // Создаём и обновляем эффекты дымовых зон
+            zones.forEach((zone, id) => {
+
+                let effect = smokeEffects.get(id);
+
+                if (!effect) {
+                    effect = createSmokeEffect(scene, zone.x, zone.z);
+                    smokeEffects.set(id, effect);
+                }
+
+                // Обновляем прозрачность дыма
+                updateSmokeOpacity(effect, zone.remainingTime);
+            });
+
+            // Удаляем завершившиеся дымовые зоны
+            for (const [id, effect] of smokeEffects) {
+
+                if (zones.has(id)) continue;
+
+                effect.dispose();
+                smokeEffects.delete(id);
+            }
+        },
+
+        (event) => {
+
+            const tank = tankManager.getTank(event.tankId);
+
+            if (tank) {
+                playMuzzleFlash(scene, tank);
+            }
+        },
+
+        (state, sessionId) => {
+
+            const player = state.players.get(sessionId);
+
+            if (!player) return;
+
+            playerTankId = player.tankId;
+            playerRole = player.role;
+            battleStarted = state.battleStarted;
+
+            // Обновляем лобби до начала боя
+            if (!battleStarted) {
+                updateCrewLobby(state, sessionId);
+                return;
+            }
+
+            // Закрываем лобби и активируем управление
+            setCrewLobbyVisible(false);
+
+            tryInitializePlayer();
+        }
+
+    ).then((room) => {
+        gameRoom = room;
+        room.onLeave(() => {
+            gameRoom = null;
+            reloadByTank.clear();
+            spottedTanks = [];
+            shellManager.removeInactive(new Set<string>());
+            smokeEffects.forEach(effect => effect.dispose());
+            smokeEffects.clear();
+            playerRole = "";
+            playerTankId = "";
+            document.exitPointerLock();
+        });
+        tryInitializePlayer();
+
+        mainMenu.hidden = true;
+        roomLobby.hidden = true;
+        setCrewLobbyVisible(!battleStarted);
+
+    }).catch(error => {
+
+        console.error("Connection failed:", error);
+
+        lobbyStatus.textContent = options.mode === "create"
+            ? "Не удалось создать комнату"
+            : "Не удалось войти в комнату";
+
+    }).finally(() => {
+
+        isJoiningRoom = false;
+        createRoomButton.disabled = false;
+        roomNameInput.disabled = false;
+    });
+};

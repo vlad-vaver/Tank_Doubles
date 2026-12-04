@@ -30,10 +30,12 @@ import {
     createSmokeZone,
     updateSmokeZones
 } from "../controllers/smokeController";
+import { PlayerState } from "../schemas/PlayerState";
 
 export class TankRoom extends Room<GameState> {
 
     private crewMembers = new Map<string, CrewMember>();
+    private playerNames = new Map<string, string>();
     private tankControls = new Map<string, TankControls>();
 
     private shellRuntime = new Map<string, ShellRuntime>();
@@ -43,27 +45,82 @@ export class TankRoom extends Room<GameState> {
     private nextSmokeId = 0;
 
 
-    onCreate() {
+    async onCreate(options: { roomName?: string }) {
         this.maxClients = 4;
         this.setState(new GameState());
+
+        // Проверяем название комнаты
+        const roomName = typeof options?.roomName === "string"
+            ? options.roomName.trim().slice(0, 32)
+            : "";
+
+        // Сохраняем название комнаты
+        this.state.roomName = roomName || "Промзона";
+
+        // Сохраняем публичные данные комнаты
+        await this.setMetadata({
+            roomName: this.state.roomName
+        });
 
         // Создаём два танка
         for (const spawn of TANK_SPAWNS) {
             this.createTank(spawn.id, spawn.x, spawn.z, spawn.rotation);
         }
 
-        // Отправляем игроку его роль и танк
-        this.onMessage("requestRole", (client) => {
-            const member = this.crewMembers.get(client.sessionId);
+        // Принимаем запрос на выбор места в экипаже
+        this.onMessage("selectCrewSlot", (client, input) => {
 
-            if (member) {
-                client.send("role", member.role);
-                client.send("tankId", member.tankId);
-            }
+            if (!input) return;
+
+            if (typeof input.tankId !== "string") return;
+
+            if (input.role !== "driver" && input.role !== "gunner") return;
+
+            this.selectCrewSlot(
+                client,
+                input.tankId,
+                input.role
+            );
+        });
+
+        // Принимаем запрос на изменение готовности
+        this.onMessage("setReady", (client, input) => {
+
+            if (this.state.battleStarted) return;
+
+            if (!input || typeof input.isReady !== "boolean") return;
+
+            const player = this.state.players.get(client.sessionId);
+
+            if (!player) return;
+
+            // Проверяем наличие выбранного места
+            if (!player.tankId || !player.role) return;
+
+            player.isReady = input.isReady;
+
+            console.log(
+                `${player.playerName}: ${player.isReady ? "Ready" : "Not ready"}`
+            );
+        });
+
+        // Принимаем запрос на запуск боя
+        this.onMessage("startBattle", (client) => {
+
+            if (this.state.battleStarted) return;
+
+            const player = this.state.players.get(client.sessionId);
+
+            // Только хост может запустить бой
+            if (!player || !player.isHost) return;
+
+            this.startBattle();
         });
 
         // Принимаем команды водителя
         this.onMessage("driverInput", (client, input) => {
+
+            if (!this.state.battleStarted) return;
 
             const member = this.crewMembers.get(client.sessionId);
 
@@ -85,6 +142,8 @@ export class TankRoom extends Room<GameState> {
 
         // Принимаем команды наводчика
         this.onMessage("gunnerInput", (client, input) => {
+
+            if (!this.state.battleStarted) return;
 
             const member = this.crewMembers.get(client.sessionId);
 
@@ -111,7 +170,7 @@ export class TankRoom extends Room<GameState> {
 
         // Принимаем команду выстрела только от наводчика
         this.onMessage("shoot", (client) => {
-            if (this.state.battleFinished) return;
+            if (!this.state.battleStarted || this.state.battleFinished) return;
             const member = this.crewMembers.get(client.sessionId);
             if (!member || member.role !== "gunner") return;
 
@@ -142,7 +201,7 @@ export class TankRoom extends Room<GameState> {
 
         // Проверяем нажатия водителя при перезарядке
         this.onMessage("reloadInput", (client, input) => {
-            if (this.state.battleFinished) return;
+            if (!this.state.battleStarted || this.state.battleFinished) return;
             const member = this.crewMembers.get(client.sessionId);
             if (!member || member.role !== "driver") return;
 
@@ -228,6 +287,8 @@ export class TankRoom extends Room<GameState> {
 
         // Принимаем запрос на повторный бой
         this.onMessage("restartBattle", (client) => {
+
+            if (!this.state.battleStarted) return;
             if (!this.crewMembers.has(client.sessionId)) return;
             if (!this.state.battleFinished) return;
 
@@ -237,7 +298,8 @@ export class TankRoom extends Room<GameState> {
         // Обновляем все танки
         this.setSimulationInterval((deltaTime) => {
 
-            if (this.state.battleFinished) return;
+            // Не обновляем боевую симуляцию в лобби
+            if (!this.state.battleStarted || this.state.battleFinished) return;
 
             const dt = Math.min(deltaTime / 1000, 0.1);
             const now = Date.now();
@@ -309,13 +371,15 @@ export class TankRoom extends Room<GameState> {
 
         }, 1000 / 30);
 
-        console.log(`Room created: ${this.roomId}`);
+        console.log(
+            `Room created: "${roomName || "Промзона"}" (ID: ${this.roomId})`
+        );
     }
 
     // Проверяем право игрока использовать способности
     private getAbilityTank(client: Client): TankState | null {
 
-        if (this.state.battleFinished) return null;
+        if (!this.state.battleStarted || this.state.battleFinished) return null;
 
         const member = this.crewMembers.get(client.sessionId);
 
@@ -577,37 +641,102 @@ export class TankRoom extends Room<GameState> {
         console.log(`Tank created: ${tankId}`);
     }
 
-    // Назначаем свободное место в экипаже
-    onJoin(client: Client) {
+    // Запускаем игровой бой
+    private startBattle(): void {
 
-        const roles: CrewRole[] = ["driver", "gunner"];
+        // Запрещаем повторный запуск
+        if (this.state.battleStarted) return;
 
-        for (const tankId of this.state.tanks.keys()) {
-            for (const role of roles) {
+        // Проверяем наличие участников
+        if (this.state.players.size === 0) return;
 
-                const occupied = Array.from(
-                    this.crewMembers.values()
-                ).some(member =>
-                    member.tankId === tankId &&
-                    member.role === role
-                );
+        // Проверяем, что все игроки выбрали места
+        for (const player of this.state.players.values()) {
 
-                if (!occupied) {
-
-                    this.crewMembers.set(client.sessionId, {
-                        tankId,
-                        role
-                    });
-
-                    console.log(
-                        `Player joined: ${client.sessionId}, ` +
-                        `tank: ${tankId}, role: ${role}`
-                    );
-
-                    return;
-                }
-            }
+            if (!player.tankId || !player.role) return;
         }
+
+        // Закрываем комнату для новых подключений
+        this.lock();
+
+        // Запускаем боевую симуляцию
+        this.state.battleStarted = true;
+
+        console.log(`Battle started: ${this.state.roomName}`);
+    }
+
+    // Назначаем игроку выбранное место в экипаже
+    private selectCrewSlot(
+        client: Client,
+        tankId: string,
+        role: CrewRole
+    ): void {
+
+        // Запрещаем смену места после начала боя
+        if (this.state.battleStarted) return;
+
+        const player = this.state.players.get(client.sessionId);
+
+        if (!player) return;
+
+        // Проверяем существование танка и роли
+        if (!this.state.tanks.has(tankId)) return;
+        if (role !== "driver" && role !== "gunner") return;
+
+        // Проверяем занятость места
+        const occupied = Array.from(
+            this.crewMembers.entries()
+        ).some(([sessionId, member]) =>
+            sessionId !== client.sessionId &&
+            member.tankId === tankId &&
+            member.role === role
+        );
+
+        if (occupied) return;
+
+        // Игрок уже занимает выбранное место
+        if (player.tankId === tankId && player.role === role) return;
+
+        // Обновляем принадлежность к экипажу
+        this.crewMembers.set(client.sessionId, {
+            tankId,
+            role
+        });
+
+        // Обновляем сетевое состояние
+        player.tankId = tankId;
+        player.role = role;
+        player.isReady = false;
+
+        console.log(
+            `${player.playerName} selected: ${tankId}, ${role}`
+        );
+    }
+
+    // Добавляем нового участника комнаты
+    onJoin(client: Client, options: { playerName?: string }) {
+
+        // Получаем имя игрока
+        const playerName = typeof options?.playerName === "string"
+            ? options.playerName.trim().slice(0, 24)
+            : "";
+
+        this.playerNames.set(
+            client.sessionId,
+            playerName || "Безымянный игрок"
+        );
+
+        // Создаём сетевое состояние игрока
+        const player = new PlayerState();
+
+        player.playerName = playerName || "Безымянный игрок";
+
+        // Первый участник становится хостом
+        player.isHost = this.state.players.size === 0;
+
+        this.state.players.set(client.sessionId, player);
+
+        console.log(`Player joined: ${player.playerName}`);
     }
 
     onLeave(client: Client) {
@@ -637,7 +766,32 @@ export class TankRoom extends Room<GameState> {
 
         this.crewMembers.delete(client.sessionId);
 
-        console.log(`Player left: ${client.sessionId}`);
+        console.log(
+            `Player left: ${this.playerNames.get(client.sessionId) ?? client.sessionId}`
+        );
+
+        // Удаляем имя отключившегося игрока
+        this.playerNames.delete(client.sessionId);
+
+        // Проверяем, был ли отключившийся игрок хостом
+        const wasHost =
+            this.state.players.get(client.sessionId)?.isHost === true;
+
+        // Удаляем игрока из сетевого состояния
+        this.state.players.delete(client.sessionId);
+
+        // Передаём статус хоста другому участнику
+        if (wasHost) {
+
+            for (const player of this.state.players.values()) {
+
+                player.isHost = true;
+
+                console.log(`New host: ${player.playerName}`);
+
+                break;
+            }
+        }
     }
 
     private resetDriverInput(controls: TankControls): void {

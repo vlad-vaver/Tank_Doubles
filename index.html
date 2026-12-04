@@ -8,6 +8,103 @@
 </head>
 
 <body>
+    <!-- Главное меню -->
+    <div id="mainMenu">
+        <form id="loginForm">
+            <h1>ТАНКОВЫЕ ДВОЙКИ</h1>
+            <p>Многопользовательский прототип</p>
+
+            <label for="playerName">Имя игрока</label>
+
+            <input id="playerName" type="text" placeholder="Введите имя" maxlength="24" autocomplete="off" required>
+
+            <button id="loginButton" type="submit">
+                Войти
+            </button>
+
+            <div id="loginStatus"></div>
+        </form>
+    </div>
+
+    <!-- Список игровых комнат -->
+    <div id="roomLobby" hidden>
+        <div id="lobbyPanel">
+
+            <h1>ИГРОВЫЕ КОМНАТЫ</h1>
+
+            <div id="lobbyPlayerName"></div>
+
+            <div id="roomList"></div>
+
+            <div id="lobbyStatus"></div>
+
+            <!-- Создание игровой комнаты -->
+            <form id="createRoomForm">
+                <input id="roomNameInput" type="text" placeholder="Название комнаты" maxlength="32" autocomplete="off"
+                    required>
+
+                <button id="createRoomButton" type="submit">
+                    Создать комнату
+                </button>
+            </form>
+
+        </div>
+    </div>
+
+    <!-- Лобби внутри игровой комнаты -->
+    <div id="crewLobby" hidden>
+        <div id="crewLobbyPanel">
+
+            <h1 id="crewRoomName">Игровая комната</h1>
+            <div id="crewLobbyInfo"></div>
+
+            <div id="crewTeams">
+
+                <div class="crewTeam">
+                    <h2>Экипаж 1</h2>
+
+                    <button class="crewSlot" data-tank="tank_1" data-role="driver">
+                        <span class="crewRole">Механик-водитель</span>
+                        <span class="crewPlayer">Свободно</span>
+                        <span class="crewReady"></span>
+                    </button>
+
+                    <button class="crewSlot" data-tank="tank_1" data-role="gunner">
+                        <span class="crewRole">Наводчик</span>
+                        <span class="crewPlayer">Свободно</span>
+                        <span class="crewReady"></span>
+                    </button>
+                </div>
+
+                <div class="crewTeam">
+                    <h2>Экипаж 2</h2>
+
+                    <button class="crewSlot" data-tank="tank_2" data-role="driver">
+                        <span class="crewRole">Механик-водитель</span>
+                        <span class="crewPlayer">Свободно</span>
+                        <span class="crewReady"></span>
+                    </button>
+
+                    <button class="crewSlot" data-tank="tank_2" data-role="gunner">
+                        <span class="crewRole">Наводчик</span>
+                        <span class="crewPlayer">Свободно</span>
+                        <span class="crewReady"></span>
+                    </button>
+                </div>
+
+            </div>
+
+            <div id="crewLobbyActions">
+                <button id="leaveRoomButton">Покинуть комнату</button>
+                <button id="readyButton" disabled>Готов</button>
+                <button id="startBattleButton" hidden>Начать бой</button>
+            </div>
+
+            <div id="crewLobbyStatus"></div>
+
+        </div>
+    </div>
+
     <!-- Основная область отображения игры -->
     <canvas id="renderCanvas"></canvas>
 

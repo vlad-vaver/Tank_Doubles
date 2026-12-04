@@ -72,8 +72,24 @@ export interface ShotFired {
     tankId: string;
 }
 
+// Сетевое состояние участника комнаты
+export interface NetworkPlayerState {
+    playerName: string;
+    tankId: string;
+    role: string;
+    isReady: boolean;
+    isHost: boolean;
+}
+
+// Сетевое состояние внутреннего лобби
+export interface NetworkLobbyState {
+    roomName: string;
+    players: Map<string, NetworkPlayerState>;
+    battleStarted: boolean;
+}
+
 // Состояние игрового матча
-interface GameState {
+interface GameState extends NetworkLobbyState {
     tanks: Map<string, NetworkTankState>;
     shells: Map<string, ShellState>;
     battleFinished: boolean;
@@ -83,10 +99,20 @@ interface GameState {
 
 const client = new Client(`ws://${window.location.hostname}:2567`);
 
+// Получаем список доступных игровых комнат
+export async function getAvailableRooms() {
+    return await client.getAvailableRooms("tank_room");
+}
+
+// Способ подключения к игровой комнате
+export type RoomConnectionOptions =
+    | { mode: "create"; roomName: string }
+    | { mode: "join"; roomId: string };
+
 export async function connectToRoom(
-    onRoleAssigned: (role: string) => void,
+    playerName: string,
+    options: RoomConnectionOptions,
     onTankUpdated: (tank: NetworkTankState, tankId: string) => void,
-    onTankAssigned: (tankId: string) => void,
     onShellsUpdated: (shells: Map<string, ShellState>) => void,
     onBattleResult: (winnerTankId: string, battleFinished: boolean) => void,
     onSpottedTanksUpdated: (tanks: SpottedTank[]) => void,
@@ -94,28 +120,35 @@ export async function connectToRoom(
     onTankDestroyed: (position: ShellHit) => void,
     onAbilityActivated: (event: AbilityActivated) => void,
     onSmokeZonesUpdated: (zones: Map<string, SmokeState>) => void,
-    onShotFired: (event: ShotFired) => void
+    onShotFired: (event: ShotFired) => void,
+    onLobbyUpdated: (
+        state: NetworkLobbyState,
+        sessionId: string
+    ) => void
 ): Promise<Room> {
 
-    const room = await client.joinOrCreate<GameState>("tank_room");
+    // Создаём новую игровую комнату
+    // Создаём комнату или подключаемся к существующей
+    const room = options.mode === "create"
+        ? await client.create<GameState>(
+            "tank_room",
+            {
+                playerName,
+                roomName: options.roomName
+            }
+        )
+        : await client.joinById<GameState>(
+            options.roomId,
+            { playerName }
+        );
 
     console.log("Connected to room:", room.id);
     console.log("Session ID:", room.sessionId);
 
-    // Получаем назначенную роль
-    room.onMessage("role", (role: string) => {
-        console.log("Assigned role:", role);
-        onRoleAssigned(role);
-    });
-
-    // Получаем идентификатор своего танка
-    room.onMessage("tankId", (tankId: string) => {
-        console.log("Assigned tank:", tankId);
-        onTankAssigned(tankId);
-    });
-
     // Получаем состояние всех танков
     room.onStateChange((state) => {
+        // Передаём актуальное состояние внутреннего лобби
+        onLobbyUpdated(state, room.sessionId);
         state.tanks.forEach((tank, tankId) => {
             onTankUpdated(tank, tankId);
         });
@@ -152,8 +185,6 @@ export async function connectToRoom(
     room.onMessage("shotFired", (event: ShotFired) => {
         onShotFired(event);
     });
-
-    room.send("requestRole");
 
     return room;
 }
